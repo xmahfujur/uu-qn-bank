@@ -21,6 +21,7 @@ import {
   updateDoc
 } from 'firebase/firestore';
 import { UserProfile } from '../types';
+import { googleAccountPhoto, resolveProfilePhoto } from '../utils/profilePhoto';
 
 import firebaseConfig from '../../firebase-applet-config.json';
 
@@ -240,13 +241,12 @@ export async function syncUserProfile(user: FirebaseUser): Promise<UserProfile> 
     ? 'mahfujur'
     : email.split('@')[0].toLowerCase().replace(/[^a-z0-9]/g, '') || 'scholar';
 
+  const googleURL = googleAccountPhoto(user);
   const baselineProfile: UserProfile = {
     uid: user.uid,
     email: email,
     username: defaultUsername,
-    photoURL:
-      user.photoURL ||
-      `https://api.dicebear.com/7.x/adventurer/svg?seed=${encodeURIComponent(defaultUsername)}`,
+    ...resolveProfilePhoto(googleURL),
     createdAt: new Date().toISOString(),
     role: isSuperAdmin ? 'super_admin' : 'user',
     uploadCount: 0,
@@ -260,12 +260,17 @@ export async function syncUserProfile(user: FirebaseUser): Promise<UserProfile> 
     if (userDoc.exists()) {
       const data = userDoc.data() as UserProfile;
       const trueUsername = data.username || defaultUsername;
+      const photo = resolveProfilePhoto(googleURL, data);
+      if (photo.photoSource === 'google' && googleURL && googleURL !== data.photoURL) {
+        // Keep the public profile in sync for other readers of the users collection.
+        void updateDoc(userDocRef, photo).catch(() => console.warn('Could not sync Google profile photo.'));
+      }
 
       const merged: UserProfile = {
         ...data,
         email: email || data.email,
         username: trueUsername,
-        photoURL: user.photoURL || data.photoURL || baselineProfile.photoURL,
+        ...photo,
         role: isSuperAdmin ? 'super_admin' : data.role || 'user'
       };
 

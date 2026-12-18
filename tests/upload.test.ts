@@ -6,9 +6,10 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { test } from 'node:test';
 import { configuredKeys, uploadImage } from '../lib/imgbb.js';
 import { PAPER_SHIFTS, paperShift } from '../src/types.js';
+import { googleAccountPhoto, resolveProfilePhoto } from '../src/utils/profilePhoto.js';
 import uploadHandler from '../api/upload.js';
 import {
-  optimizeImageFile, runWithConcurrency, uploadedPageLinks, uploadQuestionPage,
+  optimizeImageFile, prepareProfilePhoto, runWithConcurrency, uploadedPageLinks, uploadQuestionPage,
   uploadSingleImageToImgBBWithDetails
 } from '../src/utils/imageUploader.js';
 
@@ -27,6 +28,36 @@ test('existing papers and drafts default to Day while Evening survives a round t
   for (const shift of PAPER_SHIFTS) {
     assert.equal(paperShift(JSON.parse(JSON.stringify({ shift })).shift), shift);
   }
+});
+
+test('Google provider photo replaces generated avatars and follows Google account changes', () => {
+  const google = 'https://lh3.googleusercontent.com/new';
+  const url = googleAccountPhoto({
+    photoURL: 'https://lh3.googleusercontent.com/older',
+    providerData: [{ providerId: 'google.com', uid: 'id', email: null, phoneNumber: null, displayName: null, photoURL: google }]
+  });
+  assert.equal(url, google);
+  assert.deepEqual(resolveProfilePhoto(url), { photoURL: google, photoSource: 'google' });
+  for (const photoURL of ['', 'https://api.dicebear.com/7.x/avatar', 'https://lh3.googleusercontent.com/old']) {
+    assert.equal(resolveProfilePhoto(url, { photoURL }).photoURL, google);
+  }
+  assert.equal(resolveProfilePhoto('', { photoURL: google }).photoURL, google);
+});
+
+test('custom uploads and old custom links survive sign-in until reset to Google', () => {
+  const google = 'https://lh3.googleusercontent.com/account';
+  const custom = { photoSource: 'custom', photoURL: 'https://i.ibb.co/example/avatar.jpg' } as const;
+  assert.deepEqual(resolveProfilePhoto(google, custom), custom);
+  assert.deepEqual(resolveProfilePhoto(google, { photoURL: custom.photoURL }), custom);
+  assert.equal(resolveProfilePhoto(google, { ...custom, photoSource: 'google' }).photoURL, google);
+});
+
+test('profile photos reject non-images and corrupt originals before upload', async t => {
+  const upstream = t.mock.method(globalThis, 'fetch', async () => success());
+  for (const type of ['image/svg+xml', 'text/plain', 'image/jpeg']) {
+    await assert.rejects(prepareProfilePhoto(new File(['bad'], 'bad.jpg', { type })));
+  }
+  assert.equal(upstream.mock.callCount(), 0);
 });
 
 test('parses multi-key, numbered and legacy settings without duplicates', () => {

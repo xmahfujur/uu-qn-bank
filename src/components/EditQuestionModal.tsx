@@ -443,6 +443,8 @@ export default function EditQuestionModal({ isOpen, onClose, question, currentUs
             </div>
           )}
 
+          <PaperShiftField value={shift} onChange={setShift} />
+
           {/* Academic Selectors Group */}
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             <div>
@@ -506,8 +508,6 @@ export default function EditQuestionModal({ isOpen, onClose, question, currentUs
               </select>
             </div>
           </div>
-
-          <PaperShiftField value={shift} onChange={setShift} />
 
           {/* Exam Type Selector */}
           <div>

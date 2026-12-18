@@ -22,6 +22,7 @@ import { Department, Batch, Semester, UserProfile } from './types';
 import { sortSemestersDescending } from './utils/semesterSort';
 import { sortDepartmentsAlphabetically } from './utils/departmentSort';
 import { recordSiteVisit } from './utils/visitorAnalytics';
+import { googleAccountPhoto, resolveProfilePhoto } from './utils/profilePhoto';
 
 // Import modular sub-components
 import Layout from './components/Layout';
@@ -166,6 +167,7 @@ export default function App() {
                 setCurrentUser((prev) => ({
                   ...(prev || profile),
                   ...data,
+                  ...resolveProfilePhoto(googleAccountPhoto(firebaseUser), data),
                   username: authoritativeUsername,
                   role: isSuper ? 'super_admin' : data.role || 'user'
                 }));
@@ -450,7 +452,9 @@ export default function App() {
                 <Profile
                   currentUser={currentUser}
                   onNavigateToQuestion={(id) => handleNavigateToQuestion(id)}
-                  onProfileUpdated={(updated) => setCurrentUser(updated)}
+                  onProfileUpdated={(changes) => setCurrentUser(prev =>
+                    prev?.uid === currentUser.uid ? { ...prev, ...changes } : prev
+                  )}
                 />
               )}
 

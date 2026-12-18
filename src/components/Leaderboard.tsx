@@ -24,7 +24,7 @@ import {
 import { collection, onSnapshot, doc, updateDoc } from 'firebase/firestore';
 import { db } from '../firebase/config';
 import { UserProfile } from '../types';
-import { formatImageUrl, handleImageError } from '../utils/imageUrl';
+import UserAvatar from './UserAvatar';
 
 interface LeaderboardProps {
   currentUser?: UserProfile | null;
@@ -145,7 +145,7 @@ export default function Leaderboard({
           uid,
           email: '',
           username: stat.username || `scholar_${uid.slice(0, 5)}`,
-          photoURL: `https://api.dicebear.com/7.x/adventurer/svg?seed=${uid}`,
+          photoURL: '',
           createdAt: new Date().toISOString(),
           role: 'user',
           uploadCount: stat.uploadCount,
@@ -276,10 +276,8 @@ export default function Leaderboard({
             {/* Left: User Avatar, Identity, and Tier */}
             <div className="flex items-center gap-4 sm:gap-5 min-w-0">
               <div className="relative shrink-0">
-                <img 
-                  src={myProfile?.photoURL ? formatImageUrl(myProfile.photoURL) : `https://api.dicebear.com/7.x/adventurer/svg?seed=${encodeURIComponent(currentUser.username || 'scholar')}`}
-                  alt={currentUser.username}
-                  onError={handleImageError}
+                <UserAvatar
+                  src={myProfile?.photoURL} username={currentUser.username} size="custom"
                   className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl object-cover border-2 border-indigo-400/60 shadow-lg bg-slate-800"
                 />
                 <span className="absolute -bottom-2 -right-1 px-2 py-0.5 bg-indigo-600 text-[10px] font-black rounded-full uppercase tracking-wider border border-indigo-400/60 shadow">
@@ -462,10 +460,8 @@ export default function Leaderboard({
                   </span>
                 )}
                 <div className="relative">
-                  <img 
-                    src={rankedScholars[1].photoURL ? formatImageUrl(rankedScholars[1].photoURL) : `https://api.dicebear.com/7.x/adventurer/svg?seed=${rankedScholars[1].username}`} 
-                    alt={rankedScholars[1].username} 
-                    onError={handleImageError}
+                  <UserAvatar
+                    src={rankedScholars[1].photoURL} username={rankedScholars[1].username} size="custom"
                     className="w-16 h-16 rounded-full border-4 border-slate-300 dark:border-slate-700 shadow-md object-cover bg-slate-100" 
                   />
                   <span className="absolute -bottom-1 -right-1 text-base">🥈</span>
@@ -498,10 +494,8 @@ export default function Leaderboard({
                   <Crown className="w-6 h-6 fill-amber-400 text-amber-400 animate-pulse" />
                 </div>
                 <div className="relative mt-2">
-                  <img 
-                    src={rankedScholars[0].photoURL ? formatImageUrl(rankedScholars[0].photoURL) : `https://api.dicebear.com/7.x/adventurer/svg?seed=${rankedScholars[0].username}`} 
-                    alt={rankedScholars[0].username} 
-                    onError={handleImageError}
+                  <UserAvatar
+                    src={rankedScholars[0].photoURL} username={rankedScholars[0].username} size="custom"
                     className="w-20 h-20 rounded-full border-4 border-amber-400 shadow-xl object-cover bg-slate-100" 
                   />
                   <span className="absolute -bottom-1 -right-1 text-lg">🥇</span>
@@ -529,10 +523,8 @@ export default function Leaderboard({
                   </span>
                 )}
                 <div className="relative">
-                  <img 
-                    src={rankedScholars[2].photoURL ? formatImageUrl(rankedScholars[2].photoURL) : `https://api.dicebear.com/7.x/adventurer/svg?seed=${rankedScholars[2].username}`} 
-                    alt={rankedScholars[2].username} 
-                    onError={handleImageError}
+                  <UserAvatar
+                    src={rankedScholars[2].photoURL} username={rankedScholars[2].username} size="custom"
                     className="w-16 h-16 rounded-full border-4 border-amber-700/40 shadow-md object-cover bg-slate-100" 
                   />
                   <span className="absolute -bottom-1 -right-1 text-base">🥉</span>
@@ -695,10 +687,8 @@ export default function Leaderboard({
 
                     {/* Avatar */}
                     <div className="relative shrink-0">
-                      <img 
-                        src={u.photoURL ? formatImageUrl(u.photoURL) : `https://api.dicebear.com/7.x/adventurer/svg?seed=${u.username}`} 
-                        alt={u.username} 
-                        onError={handleImageError}
+                      <UserAvatar
+                        src={u.photoURL} username={u.username} size="custom"
                         className={`w-10 h-10 rounded-full object-cover border-2 ${
                           isMe ? 'border-indigo-500 shadow-md' : 'border-slate-200 dark:border-slate-800'
                         }`} 

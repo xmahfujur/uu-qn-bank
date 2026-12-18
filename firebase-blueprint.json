@@ -9,6 +9,7 @@
         "email": { "type": "string" },
         "username": { "type": "string" },
         "photoURL": { "type": "string" },
+        "photoSource": { "type": "string", "enum": ["google", "custom"] },
         "createdAt": { "type": "string" },
         "role": { "type": "string", "enum": ["super_admin", "moderator", "user"] },
         "uploadCount": { "type": "number" },

@@ -55,7 +55,7 @@ import {
 } from 'firebase/firestore';
 import { db } from '../firebase/config';
 import { Department, Batch, Semester, QuestionPaper, ExamType, AcademicEvent, paperShift, ShiftFilter } from '../types';
-import { PaperShiftFilter } from './PaperShiftControls';
+import { PaperShiftButtons, PaperShiftFilter } from './PaperShiftControls';
 import { sortSemesterNamesDescending, sortSemestersDescending } from '../utils/semesterSort';
 import UserAvatar from './UserAvatar';
 
@@ -1365,7 +1365,7 @@ export default function Dashboard({
               className="overflow-hidden"
             >
               <div className="p-4 sm:p-5 space-y-4">
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3 sm:gap-4">
+                <div className="grid grid-cols-1 sm:grid-cols-3 lg:grid-cols-5 gap-3 sm:gap-4">
                   
                   {/* 1. Department Selector */}
                   <div className="space-y-1.5">
@@ -1424,15 +1424,6 @@ export default function Dashboard({
                           );
                         })}
                     </select>
-                  </div>
-
-                  <div className="space-y-1.5">
-                    <label htmlFor="smart-filter-shift" className="text-xs font-bold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
-                      <Clock className="w-3.5 h-3.5 text-indigo-500" />
-                      Shift
-                    </label>
-                    <PaperShiftFilter id="smart-filter-shift" value={filterShift} onChange={setFilterShift}
-                      className="w-full px-3 py-2.5 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl text-xs font-semibold text-slate-800 dark:text-slate-200 cursor-pointer" />
                   </div>
 
                   {/* Semester Selector */}
@@ -2227,6 +2218,10 @@ export default function Dashboard({
             </div>
           </div>
         </div>
+      </div>
+
+      <div className="relative flex justify-center mb-5 sm:mb-6">
+        <PaperShiftButtons id="smart-filter-shift" value={filterShift} onChange={setFilterShift} />
       </div>
 
       {/* Academic Exam Countdown Alert Banner */}

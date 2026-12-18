@@ -3,6 +3,7 @@ export interface UserProfile {
   email: string;
   username: string;
   photoURL: string;
+  photoSource?: 'google' | 'custom';
   createdAt: string;
   role: 'super_admin' | 'moderator' | 'user';
   uploadCount: number;

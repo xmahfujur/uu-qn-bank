@@ -451,6 +451,20 @@ export async function uploadSingleImageToImgBB(file: File): Promise<string> {
   return res.url;
 }
 
+// Re-encode a profile picture before preview/upload. Never send original metadata
+// or pass through an undecodable file as we allow for some paper scans.
+export async function prepareProfilePhoto(file: File): Promise<File> {
+  if (!/^image\/(jpe?g|png|webp|heic|heif)$/i.test(file.type) || !file.size) {
+    throw new Error('Select a JPG, PNG, WebP or HEIC photo.');
+  }
+  if (file.size > MAX_RAW_IMAGE_SIZE_BYTES) throw new Error('Choose a photo under 25 MB.');
+  const prepared = await optimizeImageFile(file, 512, 0.88);
+  if (!browserEncoded.has(prepared)) throw new Error('Cannot read this photo. Try a JPG or PNG.');
+  const photo = new File([prepared], `avatar_${crypto.randomUUID()}.jpg`, { type: 'image/jpeg' });
+  preparedFiles.add(photo);
+  return photo;
+}
+
 /**
  * Automatically deletes images from ImgBB using their delete_urls or image URLs.
  */

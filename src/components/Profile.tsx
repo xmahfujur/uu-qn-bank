@@ -7,7 +7,6 @@ import {
   Calendar, 
   Mail, 
   User as UserIcon, 
-  Image as ImageIcon,
   CheckCircle2,
   AlertTriangle,
   Loader2,
@@ -36,13 +35,14 @@ import {
 } from 'firebase/firestore';
 import { db } from '../firebase/config';
 import { UserProfile, QuestionPaper, paperShift } from '../types';
+import ProfilePhotoEditor from './ProfilePhotoEditor';
 import EditQuestionModal from './EditQuestionModal';
 import { deleteQuestionWithImages } from '../utils/deleteQuestion';
 
 interface ProfileProps {
   currentUser: UserProfile;
   onNavigateToQuestion: (questionId: string) => void;
-  onProfileUpdated: (updatedProfile: UserProfile) => void;
+  onProfileUpdated: (changes: Partial<UserProfile>) => void;
 }
 
 interface Badge {
@@ -69,10 +69,6 @@ export default function Profile({ currentUser, onNavigateToQuestion, onProfileUp
   // Deletion confirmation modal state
   const [questionToDelete, setQuestionToDelete] = useState<QuestionPaper | null>(null);
   const [isDeletingPaper, setIsDeletingPaper] = useState(false);
-  
-  // Profile picture edit state
-  const [editingPhoto, setEditingPhoto] = useState(false);
-  const [newPhotoURL, setNewPhotoURL] = useState(currentUser.photoURL);
   
   // Username edit state
   const [editingUsername, setEditingUsername] = useState(false);
@@ -117,7 +113,6 @@ export default function Profile({ currentUser, onNavigateToQuestion, onProfileUp
         }).catch(() => {});
 
         onProfileUpdated({
-          ...currentUser,
           likesReceived: liveTotalLikes,
           uploadCount: liveTotalUploads
         });
@@ -152,34 +147,6 @@ export default function Profile({ currentUser, onNavigateToQuestion, onProfileUp
       unsubscribeAuthored();
     };
   }, [currentUser.uid, refreshTrigger]);
-
-  // Handle Profile Pic Update
-  async function handleUpdatePhoto(e: React.FormEvent) {
-    e.preventDefault();
-    if (!newPhotoURL.trim()) return;
-
-    setLoading(true);
-    try {
-      const userRef = doc(db, 'users', currentUser.uid);
-      await updateDoc(userRef, {
-        photoURL: newPhotoURL.trim()
-      });
-      
-      const updatedProfile = {
-        ...currentUser,
-        photoURL: newPhotoURL.trim()
-      };
-      onProfileUpdated(updatedProfile);
-      setEditingPhoto(false);
-      setNotification({ type: 'success', message: 'Profile picture updated successfully!' });
-      setTimeout(() => setNotification(null), 3000);
-    } catch (err: any) {
-      console.error(err);
-      setNotification({ type: 'error', message: 'Failed to update profile picture.' });
-    } finally {
-      setLoading(false);
-    }
-  }
 
   // Handle Username Update
   async function handleUpdateUsername(e: React.FormEvent) {
@@ -236,11 +203,7 @@ export default function Profile({ currentUser, onNavigateToQuestion, onProfileUp
         console.warn('Could not propagate updated username to past question papers:', paperUpdateErr);
       }
       
-      const updatedProfile = {
-        ...currentUser,
-        username: sanitized
-      };
-      onProfileUpdated(updatedProfile);
+      onProfileUpdated({ username: sanitized });
       setEditingUsername(false);
       setNotification({ type: 'success', message: 'Username updated and synced across all your papers!' });
       setTimeout(() => setNotification(null), 3000);
@@ -350,20 +313,11 @@ export default function Profile({ currentUser, onNavigateToQuestion, onProfileUp
         {/* Profile Info panel */}
         <div className="bg-white dark:bg-slate-950 p-6 rounded-2xl border border-slate-200 dark:border-slate-900 shadow-sm space-y-6 h-fit">
           <div className="flex flex-col items-center text-center space-y-3">
-            <div className="relative group">
-              <img 
-                src={currentUser.photoURL} 
-                alt={currentUser.username} 
-                className="w-24 h-24 rounded-full border-2 border-indigo-500 shadow-md object-cover"
-              />
-              <button
-                onClick={() => setEditingPhoto(!editingPhoto)}
-                className="absolute bottom-0 right-0 p-1.5 bg-slate-900 text-white dark:bg-white dark:text-slate-950 rounded-full border border-slate-200 dark:border-slate-800 opacity-90 hover:opacity-100 transition-opacity shadow-sm"
-                title="Edit profile picture"
-              >
-                <ImageIcon className="w-3.5 h-3.5" />
-              </button>
-            </div>
+            <ProfilePhotoEditor key={currentUser.uid} user={currentUser} onSaved={photo => {
+              onProfileUpdated(photo);
+              setNotification({ type: 'success', message: 'Profile photo updated.' });
+              setTimeout(() => setNotification(null), 3000);
+            }} />
 
             <div className="space-y-1">
               <div className="flex items-center justify-center gap-1.5 group/username">
@@ -373,7 +327,6 @@ export default function Profile({ currentUser, onNavigateToQuestion, onProfileUp
                     setNewUsername(currentUser.username);
                     setUsernameError('');
                     setEditingUsername(!editingUsername);
-                    setEditingPhoto(false);
                   }}
                   className="p-1 text-slate-400 hover:text-indigo-600 dark:hover:text-indigo-400 rounded-lg transition-colors"
                   title="Edit custom username"
@@ -396,36 +349,6 @@ export default function Profile({ currentUser, onNavigateToQuestion, onProfileUp
               </p>
             </div>
           </div>
-
-          {editingPhoto && (
-            <form onSubmit={handleUpdatePhoto} className="space-y-3 p-3 bg-slate-50 dark:bg-slate-900/50 rounded-xl border border-slate-200/50 dark:border-slate-800/50">
-              <label className="block text-[10px] font-bold text-slate-500 uppercase">Avatar / Photo URL</label>
-              <input
-                id="edit-profile-photo-input"
-                type="url"
-                value={newPhotoURL}
-                onChange={(e) => setNewPhotoURL(e.target.value)}
-                placeholder="https://images.unsplash.com/..."
-                className="w-full px-3 py-1.5 text-xs bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg text-slate-800 dark:text-slate-200"
-                required
-              />
-              <div className="flex justify-end gap-2 text-xs">
-                <button
-                  type="button"
-                  onClick={() => setEditingPhoto(false)}
-                  className="px-2.5 py-1 text-slate-500 hover:text-slate-700"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="px-3 py-1 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg font-semibold"
-                >
-                  Save
-                </button>
-              </div>
-            </form>
-          )}
 
           {editingUsername && (
             <form onSubmit={handleUpdateUsername} className="space-y-3 p-3 bg-slate-50 dark:bg-slate-900/50 rounded-xl border border-slate-200/50 dark:border-slate-800/50">

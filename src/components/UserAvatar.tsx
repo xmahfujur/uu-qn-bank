@@ -4,11 +4,12 @@ import { formatImageUrl } from '../utils/imageUrl';
 interface UserAvatarProps {
   src?: string | null;
   username?: string;
-  size?: 'xs' | 'sm' | 'md' | 'lg' | 'xl';
+  size?: 'xs' | 'sm' | 'md' | 'lg' | 'xl' | 'custom';
   className?: string;
 }
 
 const SIZE_CLASSES: Record<NonNullable<UserAvatarProps['size']>, string> = {
+  custom: '',
   xs: 'w-5 h-5 text-[10px]',
   sm: 'w-6 h-6 text-[11px]',
   md: 'w-8 h-8 text-xs',

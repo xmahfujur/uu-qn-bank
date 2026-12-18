@@ -61,7 +61,8 @@ import {
   PAPER_SHIFTS, paperShift, PaperShift, ShiftFilter
 } from '../types';
 import EditQuestionModal from './EditQuestionModal';
-import { PaperShiftFilter } from './PaperShiftControls';
+import { PaperShiftButtons } from './PaperShiftControls';
+import UserAvatar from './UserAvatar';
 import AuditLogsView from './AuditLogsView';
 import QuickPaperPreviewModal from './QuickPaperPreviewModal';
 import SitePopupAdminTab from './SitePopupAdminTab';
@@ -1528,15 +1529,7 @@ export default function AdminPanel({ currentUser, onNavigateToQuestion }: AdminP
       <div className="p-3 border-t border-slate-200/80 dark:border-slate-800/80">
         {isMobileDrawer || !sidebarCollapsed ? (
           <div className="p-3 rounded-2xl bg-slate-50 dark:bg-slate-900/80 border border-slate-200/70 dark:border-slate-800/80 flex items-center gap-2.5">
-            <img
-              src={
-                currentUser?.photoURL ||
-                `https://ui-avatars.com/api/?name=${encodeURIComponent(currentUser?.username || 'Admin')}&background=4f46e5&color=fff`
-              }
-              alt={currentUser?.username || 'Admin'}
-              referrerPolicy="no-referrer"
-              className="w-8 h-8 rounded-full object-cover border border-slate-200 dark:border-slate-700 shrink-0"
-            />
+            <UserAvatar src={currentUser?.photoURL} username={currentUser?.username} size="md" />
             <div className="min-w-0 flex-1">
               <p className="text-xs font-bold text-slate-900 dark:text-white truncate">
                 @{currentUser?.username || 'admin'}
@@ -1548,16 +1541,7 @@ export default function AdminPanel({ currentUser, onNavigateToQuestion }: AdminP
           </div>
         ) : (
           <div className="flex justify-center">
-            <img
-              src={
-                currentUser?.photoURL ||
-                `https://ui-avatars.com/api/?name=${encodeURIComponent(currentUser?.username || 'Admin')}&background=4f46e5&color=fff`
-              }
-              alt={currentUser?.username || 'Admin'}
-              title={`@${currentUser?.username || 'admin'}`}
-              referrerPolicy="no-referrer"
-              className="w-8 h-8 rounded-full object-cover border border-slate-200 dark:border-slate-700"
-            />
+            <UserAvatar src={currentUser?.photoURL} username={currentUser?.username} size="md" />
           </div>
         )}
       </div>
@@ -2467,6 +2451,8 @@ export default function AdminPanel({ currentUser, onNavigateToQuestion }: AdminP
               </div>
             </div>
 
+            <PaperShiftButtons id="admin-filter-shift" value={paperShiftFilter} onChange={setPaperShiftFilter} />
+
             {/* Filter Ribbon: Status + Department + Exam Type */}
             <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
               {/* Status Segmented Buttons */}
@@ -2505,7 +2491,6 @@ export default function AdminPanel({ currentUser, onNavigateToQuestion }: AdminP
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
-                <PaperShiftFilter id="admin-filter-shift" value={paperShiftFilter} onChange={setPaperShiftFilter} />
                 <select
                   value={paperDeptFilter}
                   onChange={(e) => setPaperDeptFilter(e.target.value)}
@@ -2535,9 +2520,9 @@ export default function AdminPanel({ currentUser, onNavigateToQuestion }: AdminP
                 <thead>
                   <tr className="bg-slate-50/80 dark:bg-slate-900/80 text-slate-500 border-b border-slate-200/80 dark:border-slate-800/80 font-bold uppercase tracking-wider text-[10px]">
                     <th className="p-4">Course Code & Title</th>
+                    <th className="p-4">Shift</th>
                     <th className="p-4">Uploader</th>
                     <th className="p-4">Hierarchy</th>
-                    <th className="p-4">Shift</th>
                     <th className="p-4">Term</th>
                     <th className="p-4">Status</th>
                     <th className="p-4">Views / DLs</th>
@@ -2567,18 +2552,6 @@ export default function AdminPanel({ currentUser, onNavigateToQuestion }: AdminP
                           )}
                         </td>
 
-                        {/* Uploader */}
-                        <td className="p-4 font-mono text-slate-600 dark:text-slate-400">
-                          @{users.find(u => u.uid === q.uploadedByUID)?.username || (currentUser && currentUser.uid === q.uploadedByUID ? currentUser.username : q.uploadedByUsername)}
-                        </td>
-
-                        {/* Hierarchy */}
-                        <td className="p-4">
-                          <span className="font-semibold text-slate-700 dark:text-slate-300">
-                            {dept ? dept.code : 'General'}
-                          </span>
-                        </td>
-
                         <td className="p-4">
                           <select
                             aria-label={`Shift for ${q.courseCode} ${q.courseName}`}
@@ -2589,6 +2562,18 @@ export default function AdminPanel({ currentUser, onNavigateToQuestion }: AdminP
                           >
                             {PAPER_SHIFTS.map(shift => <option key={shift} value={shift}>{shift}</option>)}
                           </select>
+                        </td>
+
+                        {/* Uploader */}
+                        <td className="p-4 font-mono text-slate-600 dark:text-slate-400">
+                          @{users.find(u => u.uid === q.uploadedByUID)?.username || (currentUser && currentUser.uid === q.uploadedByUID ? currentUser.username : q.uploadedByUsername)}
+                        </td>
+
+                        {/* Hierarchy */}
+                        <td className="p-4">
+                          <span className="font-semibold text-slate-700 dark:text-slate-300">
+                            {dept ? dept.code : 'General'}
+                          </span>
                         </td>
 
                         {/* Term */}
@@ -3087,11 +3072,7 @@ export default function AdminPanel({ currentUser, onNavigateToQuestion }: AdminP
                       <tr key={u.uid} className="hover:bg-slate-50/60 dark:hover:bg-slate-900/40 transition-colors">
                         {/* Profile Info */}
                         <td className="p-4 flex items-center gap-3">
-                          <img
-                            src={u.photoURL || `https://ui-avatars.com/api/?name=${encodeURIComponent(u.username)}&background=random`}
-                            alt={u.username}
-                            className="w-9 h-9 rounded-full object-cover border border-slate-200 dark:border-slate-800"
-                          />
+                          <UserAvatar src={u.photoURL} username={u.username} size="md" />
                           <div className="min-w-0">
                             <p className="font-bold text-slate-900 dark:text-white">@{u.username}</p>
                             <p className="text-[10px] text-slate-400 truncate">{u.email}</p>
