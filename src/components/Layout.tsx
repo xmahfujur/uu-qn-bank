@@ -992,9 +992,7 @@ export default function Layout({
               </h4>
               <ul className="space-y-2 text-slate-400 font-medium text-xs">
                 <li>
-                  <button onClick={() => setActiveView('dashboard')} className="hover:text-white hover:underline transition-colors text-left">
-                    About UU Qn Bank
-                  </button>
+                  <a href="/papers" className="hover:text-white hover:underline">Browse past question papers</a>
                 </li>
                 <li>
                   <a href="https://www.facebook.com/uumlc" target="_blank" rel="noopener noreferrer" className="hover:text-white hover:underline transition-colors flex items-center gap-1">
@@ -1140,7 +1138,7 @@ export default function Layout({
               />
               <div className="text-left">
                 <span className="font-black text-white text-sm tracking-tight block">
-                  UU Qn Bank
+                  UU Question Bank
                 </span>
                 <span className="text-[10px] font-bold text-indigo-400 uppercase tracking-widest block">
                   Machine Learning Club Uttara University
@@ -1149,7 +1147,8 @@ export default function Layout({
             </div>
 
             <p className="text-slate-400 text-xs max-w-2xl leading-relaxed">
-              Official academic question bank preservation portal managed by Machine Learning Club, Uttara University. Dedicated to helping students prepare for Mid-Term & Final examinations seamlessly.
+              UU Question Bank (UU Qn Bank) is managed by the Machine Learning Club, Uttara University (UUMLC).
+              Students contribute past midterm and final exam papers. Sign in and choose Contact admin to report a missing page or incorrect course.
             </p>
 
             {/* Official Emails */}

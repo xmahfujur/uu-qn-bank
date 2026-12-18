@@ -3,6 +3,7 @@ import http from 'http';
 import path from 'path';
 import fs from 'fs';
 import uploadHandler from './api/upload.js';
+import archive from './api/archive.js';
 import { configuredKeys } from './lib/imgbb.js';
 import { GoogleGenAI } from '@google/genai';
 import dotenv from 'dotenv';
@@ -17,6 +18,7 @@ const PORT = 3000;
 
 app.use(express.json({ limit: '50mb' }));
 app.use(express.urlencoded({ extended: true, limit: '50mb' }));
+app.get(['/sitemap.xml', '/papers', '/papers/:id'], archive);
 
 // Initialize server-side Firebase instance for resilient permanent image persistence
 const serverFirebaseApp = getApps().length > 0 ? getApps()[0] : initializeApp(firebaseConfig, 'server-storage-app');

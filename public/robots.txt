@@ -1,0 +1,7 @@
+User-agent: *
+Allow: /
+Allow: /api/image/
+Disallow: /api/
+Disallow: /__/
+
+Sitemap: https://uuqnbank.vercel.app/sitemap.xml

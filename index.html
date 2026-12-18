@@ -8,13 +8,42 @@
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
     <meta name="apple-mobile-web-app-title" content="UU Qn Bank" />
-    <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <title>UU Qn Bank | Uttara University previous exam repository</title>
-    <meta name="description" content="A premium portal for preserving, organizing, and accessing previous examination question papers for all departments of Uttara University." />
-    <meta property="og:title" content="UU Qn Bank" />
-    <meta property="og:description" content="A premium portal for preserving, organizing, and accessing previous examination question papers for all departments of Uttara University." />
+    <title>UU Question Bank | Uttara University Past Exam Papers</title>
+    <meta name="description" content="Find Uttara University midterm and final question papers by course, semester and shift. UU Question Bank is managed by the Machine Learning Club (UUMLC)." />
+    <link rel="canonical" href="https://uuqnbank.vercel.app/" />
+    <meta name="robots" content="index,follow,max-image-preview:large" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="UU Question Bank" />
+    <meta property="og:url" content="https://uuqnbank.vercel.app/" />
+    <meta property="og:title" content="UU Question Bank | Uttara University Past Exam Papers" />
+    <meta property="og:description" content="Browse previous midterm and final papers by course, semester and shift. Managed by the Machine Learning Club, Uttara University (UUMLC)." />
+    <meta property="og:image" content="https://uuqnbank.vercel.app/pwa-512x512.png" />
+    <meta name="twitter:card" content="summary" />
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@graph": [
+          {
+            "@type": "WebSite",
+            "@id": "https://uuqnbank.vercel.app/#website",
+            "name": "UU Question Bank",
+            "alternateName": ["UU Qn Bank", "Uttara University Question Bank"],
+            "url": "https://uuqnbank.vercel.app/",
+            "publisher": { "@id": "https://uuqnbank.vercel.app/#club" }
+          },
+          {
+            "@type": "Organization",
+            "@id": "https://uuqnbank.vercel.app/#club",
+            "name": "Machine Learning Club, Uttara University",
+            "alternateName": "UUMLC",
+            "email": "mlclubuttarauniversity@gmail.com",
+            "sameAs": ["https://www.facebook.com/uumlc", "https://github.com/ml-clubuu"]
+          }
+        ]
+      }
+    </script>
     <meta name="referrer" content="no-referrer" />
     <script>
       window.__deferredPWAInstallPrompt = null;
@@ -31,7 +60,14 @@
     </script>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <main style="max-width:68rem;margin:2rem auto;padding:2rem;font-family:system-ui;background:#162039;color:white;border-radius:1.25rem">
+        <h1 style="font-size:1.8rem;font-weight:700">UU Question Bank</h1>
+        <p>Find Uttara University midterm and final exam papers by course, department, semester and shift.</p>
+        <p>Managed by the Machine Learning Club, Uttara University (UUMLC).</p>
+        <a style="display:inline-block;margin-top:1rem;color:#a5f3fc;text-decoration:underline" href="/papers">Browse all question papers by course</a>
+      </main>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

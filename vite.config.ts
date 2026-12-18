@@ -20,10 +20,10 @@ export default defineConfig(() => {
         ],
         manifest: {
           id: '/',
-          name: 'UU Qn Bank | Uttara University Question Repository',
+          name: 'UU Question Bank | Uttara University Past Exam Papers',
           short_name: 'UU Qn Bank',
           description:
-            'A premium portal for preserving, organizing, and accessing previous examination question papers for all departments of Uttara University.',
+            'Uttara University midterm and final exam papers managed by the Machine Learning Club (UUMLC).',
           theme_color: '#4f46e5',
           background_color: '#020617',
           display: 'standalone',
@@ -58,7 +58,7 @@ export default defineConfig(() => {
           ],
         },
         workbox: {
-          navigateFallbackDenylist: [/^\/__\//, /^\/api\//],
+          navigateFallbackAllowlist: [/^\/(?:\?.*)?$/],
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
           runtimeCaching: [
             {

@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import JSZip from 'jszip';
-import { motion, AnimatePresence, useReducedMotion } from 'motion/react';
+import { motion, AnimatePresence } from 'motion/react';
 import { formatImageUrl, handleImageError } from '../utils/imageUrl';
 import { 
   Folder, 
@@ -272,26 +272,9 @@ export default function Dashboard({
   // Search & Filter state
   const [searchQuery, setSearchQuery] = useState('');
   const searchInputRef = useRef<HTMLInputElement>(null);
-  const prefersReducedMotion = useReducedMotion();
-  const [headlineIndex, setHeadlineIndex] = useState(0);
   const [filterExamType, setFilterExamType] = useState<string>('All');
   const [filterShift, setFilterShift] = useState<ShiftFilter>('All');
   const [sortBy, setSortBy] = useState<string>('newest'); // newest, oldest, views, downloads, likes
-
-  const SEARCH_HEADLINES = [
-    { lead: 'Find Question', accent: 'Papers' },
-    { lead: 'Search Mid & Final', accent: 'Exams' },
-    { lead: 'Explore Course', accent: 'Archives' },
-    { lead: 'Ace Your Next', accent: 'Semester' }
-  ];
-
-  useEffect(() => {
-    if (prefersReducedMotion) return;
-    const interval = setInterval(() => {
-      setHeadlineIndex((prev) => (prev + 1) % SEARCH_HEADLINES.length);
-    }, 3600);
-    return () => clearInterval(interval);
-  }, [prefersReducedMotion]);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -532,17 +515,6 @@ export default function Dashboard({
       }
     } catch (err) {
       console.error('Error bookmarking:', err);
-    }
-  }
-
-  async function handleIncrementViews(questionId: string) {
-    try {
-      const qDocRef = doc(db, 'questions', questionId);
-      await updateDoc(qDocRef, {
-        views: increment(1)
-      });
-    } catch (err) {
-      console.error('Error incrementing views:', err);
     }
   }
 
@@ -916,7 +888,6 @@ export default function Dashboard({
         {/* Top Thumbnail Image */}
         <div 
           onClick={() => {
-            handleIncrementViews(q.id);
             onNavigateToQuestion(q.id);
           }}
           className="relative aspect-16/10 bg-slate-100 dark:bg-slate-800 overflow-hidden cursor-pointer group"
@@ -925,6 +896,7 @@ export default function Dashboard({
             <img 
               src={formatImageUrl(q.imageUrls[0])} 
               alt={q.courseName}
+              loading="lazy"
               onError={handleImageError}
               referrerPolicy="no-referrer"
               className="w-full h-full object-cover object-top transition-transform duration-500 group-hover:scale-105"
@@ -1003,15 +975,15 @@ export default function Dashboard({
             </div>
 
             {/* Course title */}
-            <h3 
-              onClick={() => {
-                handleIncrementViews(q.id);
-                onNavigateToQuestion(q.id);
-              }}
-              className="text-base font-bold text-slate-900 dark:text-white line-clamp-1 group-hover:text-indigo-600 dark:group-hover:text-indigo-400 transition-colors cursor-pointer"
-              title={q.courseName}
-            >
-              {q.courseName}
+            <h3 className="text-base font-bold text-slate-900 dark:text-white line-clamp-1 group-hover:text-indigo-600 dark:group-hover:text-indigo-400 transition-colors">
+              {!q.status || q.status === 'published' ? (
+                <a href={`/papers/${encodeURIComponent(q.id)}`} title={q.courseName}
+                  onClick={e => {
+                    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+                    e.preventDefault();
+                    onNavigateToQuestion(q.id);
+                  }}>{q.courseName}</a>
+              ) : <button type="button" onClick={() => onNavigateToQuestion(q.id)}>{q.courseName}</button>}
             </h3>
 
             {/* Academic Context Tags */}
@@ -1110,7 +1082,6 @@ export default function Dashboard({
             <button
               onClick={(e) => {
                 e.stopPropagation();
-                handleIncrementViews(q.id);
                 onNavigateToQuestion(q.id);
               }}
               className="py-2 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
@@ -2147,30 +2118,15 @@ export default function Dashboard({
 
           <div className="relative z-10 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 lg:gap-8">
             <div className="space-y-1.5 max-w-xl">
-              <div className="min-h-[30px] sm:min-h-[36px] lg:min-h-[40px] flex items-center overflow-hidden">
-                <AnimatePresence mode="wait">
-                  <motion.h2
-                    key={headlineIndex}
-                    initial={prefersReducedMotion ? false : { opacity: 0, y: 10, filter: 'blur(4px)' }}
-                    animate={{ opacity: 1, y: 0, filter: 'blur(0px)' }}
-                    exit={prefersReducedMotion ? undefined : { opacity: 0, y: -10, filter: 'blur(4px)' }}
-                    transition={{ duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
-                    className="text-xl sm:text-2xl lg:text-[28px] font-extrabold font-display tracking-tight text-white leading-tight"
-                  >
-                    {SEARCH_HEADLINES[headlineIndex].lead}{' '}
-                    <span className="bg-gradient-to-r from-cyan-300 via-indigo-300 to-fuchsia-300 bg-clip-text text-transparent aurora-border-flow">
-                      {SEARCH_HEADLINES[headlineIndex].accent}
-                    </span>
-                  </motion.h2>
-                </AnimatePresence>
-              </div>
-              <p className="text-xs sm:text-sm text-slate-300/90">
-                Uttara University Previous Exam Repository
-              </p>
+              <h1 className="text-2xl sm:text-3xl font-extrabold font-display tracking-tight text-white leading-tight">
+                UU <span className="bg-gradient-to-r from-cyan-300 via-indigo-300 to-fuchsia-300 bg-clip-text text-transparent">Question Bank</span>
+              </h1>
+              <p className="text-sm sm:text-base font-semibold text-white">Uttara University midterm and final exam papers</p>
+              <p className="text-xs sm:text-sm text-slate-300">Managed by the Machine Learning Club, Uttara University (UUMLC)</p>
             </div>
 
             {/* Responsive Search Bar with Aurora Rim (PC & Mobile) */}
-            <div className="w-full lg:w-[480px] xl:w-[540px] shrink-0">
+            <div className="w-full lg:w-[440px] xl:w-[510px] shrink-0 space-y-2">
               <div className="group p-[1.5px] rounded-xl sm:rounded-2xl bg-gradient-to-r from-indigo-400/70 via-cyan-400/70 to-fuchsia-400/70 aurora-border-flow shadow-lg shadow-slate-950/30 focus-within:from-indigo-400 focus-within:via-cyan-300 focus-within:to-fuchsia-400 focus-within:shadow-[0_0_24px_rgba(56,189,248,0.28)] transition-shadow duration-200">
                 <div className="flex items-center min-h-[46px] sm:min-h-[50px] px-3 sm:px-4 bg-white dark:bg-slate-900 rounded-[10.5px] sm:rounded-[14.5px]">
                   <Search
@@ -2215,6 +2171,9 @@ export default function Dashboard({
                   )}
                 </div>
               </div>
+              <a className="inline-flex items-center gap-1.5 text-sm text-cyan-200 hover:text-white underline underline-offset-4" href="/papers">
+                <BookOpen size={15} /> Browse all papers by course
+              </a>
             </div>
           </div>
         </div>

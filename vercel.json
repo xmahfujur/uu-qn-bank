@@ -11,6 +11,9 @@
       ]
     }
   ],
+  "functions": {
+    "api/archive.ts": { "includeFiles": "{dist/index.html,firebase-applet-config.json}" }
+  },
   "rewrites": [
     {
       "source": "/__/auth/:path*",
@@ -21,8 +24,16 @@
       "destination": "https://blogging-website-bfc4d.firebaseapp.com/__/firebase/init.json"
     },
     {
-      "source": "/((?!api/|__/auth/|__/firebase/).*)",
-      "destination": "/index.html"
+      "source": "/sitemap.xml",
+      "destination": "/api/archive?view=sitemap"
+    },
+    {
+      "source": "/papers",
+      "destination": "/api/archive?view=directory"
+    },
+    {
+      "source": "/papers/:paperId",
+      "destination": "/api/archive?view=paper&id=:paperId"
     }
   ],
   "buildCommand": "npm run build:web",

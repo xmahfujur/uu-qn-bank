@@ -32,6 +32,9 @@ import {
   arrayUnion, 
   arrayRemove, 
   collection, 
+  limit,
+  query,
+  where,
   getDocs, 
   addDoc 
 } from 'firebase/firestore';
@@ -99,8 +102,11 @@ export default function QuestionDetail({
 
   // Load question details and increment view
   useEffect(() => {
+    let active = true;
     async function loadDetails() {
       setLoading(true);
+      setQuestion(null);
+      setRelatedQuestions([]);
       setActiveImageIndex(0);
       setDepartment(null);
       setBatch(null);
@@ -109,31 +115,33 @@ export default function QuestionDetail({
         const docRef = doc(db, 'questions', questionId);
         const docSnap = await getDoc(docRef);
         
-        if (docSnap.exists()) {
-          const qData = { id: docSnap.id, ...docSnap.data() } as QuestionPaper;
+        if (active && docSnap.exists()) {
+          const qData = { ...docSnap.data(), id: docSnap.id } as QuestionPaper;
+          if (qData.status && qData.status !== 'published' && currentUser?.uid !== qData.uploadedByUID &&
+            currentUser?.role !== 'super_admin' && currentUser?.role !== 'moderator') return;
           setQuestion(qData);
 
           // Increment view count in firestore
-          await updateDoc(docRef, { views: increment(1) });
+          void updateDoc(docRef, { views: increment(1) }).catch(() => {});
 
           // Load Department
           if (qData.departmentId) {
             getDoc(doc(db, 'departments', qData.departmentId)).then((snap) => {
-              if (snap.exists()) setDepartment({ name: snap.data().name, code: snap.data().code });
+              if (active && snap.exists()) setDepartment({ name: snap.data().name, code: snap.data().code });
             }).catch(e => console.error("Error loading department", e));
           }
 
           // Load Batch
           if (qData.batchId) {
             getDoc(doc(db, 'batches', qData.batchId)).then((snap) => {
-              if (snap.exists()) setBatch({ name: snap.data().name });
+              if (active && snap.exists()) setBatch({ name: snap.data().name });
             }).catch(e => console.error("Error loading batch", e));
           }
 
           // Load Semester
           if (qData.semesterId) {
             getDoc(doc(db, 'semesters', qData.semesterId)).then((snap) => {
-              if (snap.exists()) setSemester({ name: snap.data().name });
+              if (active && snap.exists()) setSemester({ name: snap.data().name });
             }).catch(e => console.error("Error loading semester", e));
           }
 
@@ -141,7 +149,7 @@ export default function QuestionDetail({
           setUploaderProfile(null);
           if (qData.uploadedByUID) {
             getDoc(doc(db, 'users', qData.uploadedByUID)).then((snap) => {
-              if (snap.exists()) {
+              if (active && snap.exists()) {
                 const u = snap.data();
                 setUploaderProfile({ username: u.username, photoURL: u.photoURL });
               }
@@ -149,11 +157,13 @@ export default function QuestionDetail({
           }
 
           // Load related questions in same department
-          const allSnap = await getDocs(collection(db, 'questions'));
+          const allSnap = await getDocs(query(collection(db, 'questions'),
+            where('departmentId', '==', qData.departmentId), where('status', '==', 'published'), limit(4)));
+          if (!active) return;
           const related: QuestionPaper[] = [];
           allSnap.forEach((d) => {
-            const paper = { id: d.id, ...d.data() } as QuestionPaper;
-            if (paper.departmentId === qData.departmentId && paper.id !== qData.id) {
+            const paper = { ...d.data(), id: d.id } as QuestionPaper;
+            if (paper.status === 'published' && paper.id !== qData.id) {
               related.push(paper);
             }
           });
@@ -162,11 +172,21 @@ export default function QuestionDetail({
       } catch (err) {
         console.error('Error loading question detail:', err);
       } finally {
-        setLoading(false);
+        if (active) setLoading(false);
       }
     }
     loadDetails();
+    return () => { active = false; };
   }, [questionId, refreshTrigger]);
+
+  useEffect(() => {
+    if (!question || question.id !== questionId || question.status !== 'published') return;
+    const exam = question.examType === 'Mid' ? 'Midterm' : 'Final';
+    const label = [question.courseCode !== 'N/A' && question.courseCode, question.courseName, exam, semester?.name].filter(Boolean).join(' ');
+    document.title = label + ' | UU Question Bank';
+    document.querySelector('link[rel="canonical"]')?.setAttribute('href', 'https://uuqnbank.vercel.app/papers/' + encodeURIComponent(questionId));
+    document.querySelector('meta[name="description"]')?.setAttribute('content', `View the Uttara University ${exam.toLowerCase()} exam paper for ${question.courseName}. ${paperShift(question.shift)} shift. Managed by UUMLC.`);
+  }, [question, questionId, semester]);
 
   function showNotif(type: 'success' | 'error', message: string) {
     setNotification({ type, message });
@@ -645,7 +665,7 @@ export default function QuestionDetail({
             >
               <img 
                 src={currentImgUrl} 
-                alt={`${question.courseCode} Question Paper`} 
+                alt={`${question.courseName} ${question.examType === 'Mid' ? 'midterm' : 'final'} question paper, page ${activeImageIndex + 1}`}
                 className="max-w-full max-h-[70vh] object-contain rounded-lg shadow-sm transition-transform duration-75 ease-out select-none pointer-events-none"
                 style={zoomStyle}
                 referrerPolicy="no-referrer"
@@ -747,7 +767,8 @@ export default function QuestionDetail({
               <span className="px-2 py-1 bg-indigo-50 dark:bg-indigo-950/40 text-indigo-600 dark:text-indigo-400 border border-indigo-100/40 text-[10px] font-bold rounded-lg uppercase tracking-wider">
                 {question.courseCode}
               </span>
-              <h3 className="text-xl font-bold font-display text-slate-900 dark:text-white pt-2">{question.courseName}</h3>
+              <h1 className="text-xl font-bold font-display text-slate-900 dark:text-white pt-2">{question.courseName} {question.examType === 'Mid' ? 'Midterm' : 'Final'} Question Paper</h1>
+              <a href="/papers" className="text-xs text-indigo-600 dark:text-indigo-300 underline">All Uttara University question papers</a>
               <p className="text-xs text-slate-500 flex items-center gap-1">
                 <User className="w-3.5 h-3.5 text-slate-400" />
                 Teacher: {question.teacher || 'Not specified'}

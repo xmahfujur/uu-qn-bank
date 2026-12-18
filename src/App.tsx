@@ -40,6 +40,10 @@ import PublicProfile from './components/PublicProfile';
 
 import { Loader2 } from 'lucide-react';
 
+function paperFromLocation() {
+  return window.location.pathname.match(/^\/papers\/([\w-]{1,128})\/?$/)?.[1] || null;
+}
+
 export default function App() {
   // Authentication State (onAuthStateChanged is the single source of truth)
   const [currentUser, setCurrentUser] = useState<UserProfile | null>(null);
@@ -50,7 +54,8 @@ export default function App() {
   const [activeView, setActiveView] = useState<
     'landing' | 'dashboard' | 'profile' | 'admin' | 'leaderboard' | 'faculty' | 'calendar'
   >('dashboard');
-  const [selectedQuestionId, setSelectedQuestionId] = useState<string | null>(null);
+  const [selectedQuestionId, setSelectedQuestionId] = useState<string | null>(paperFromLocation);
+  const [loadCatalog, setLoadCatalog] = useState(!selectedQuestionId);
   const [viewedUserProfile, setViewedUserProfile] = useState<{
     uid: string;
     fallbackUsername?: string;
@@ -70,12 +75,13 @@ export default function App() {
   // Helper for question detail navigation with history push state
   const handleNavigateToQuestion = (id: string | null) => {
     if (id) {
-      window.history.pushState({ type: 'question_detail', questionId: id }, '');
+      window.history.pushState({ type: 'question_detail', questionId: id }, '', '/papers/' + encodeURIComponent(id));
       setSelectedQuestionId(id);
     } else {
       if (window.history.state?.type === 'question_detail') {
         window.history.back();
       } else {
+        if (paperFromLocation()) window.history.replaceState(null, '', '/');
         setSelectedQuestionId(null);
       }
     }
@@ -90,7 +96,7 @@ export default function App() {
     if (uid) {
       window.history.pushState(
         { type: 'public_profile', uid, fallbackUsername, fallbackPhotoURL },
-        ''
+        '', '/'
       );
       setSelectedQuestionId(null);
       setViewedUserProfile({ uid, fallbackUsername, fallbackPhotoURL });
@@ -121,13 +127,22 @@ export default function App() {
           fallbackPhotoURL: e.state.fallbackPhotoURL
         });
       } else {
-        setSelectedQuestionId(null);
+        setSelectedQuestionId(paperFromLocation());
         setViewedUserProfile(null);
       }
     };
     window.addEventListener('popstate', handlePopState);
     return () => window.removeEventListener('popstate', handlePopState);
   }, []);
+
+  useEffect(() => {
+    if (!selectedQuestionId || uploadOpen) setLoadCatalog(true);
+    if (!selectedQuestionId && !paperFromLocation()) {
+      document.title = 'UU Question Bank | Uttara University Past Exam Papers';
+      document.querySelector('link[rel="canonical"]')?.setAttribute('href', 'https://uuqnbank.vercel.app/');
+      document.querySelector('meta[name="description"]')?.setAttribute('content', 'Find Uttara University midterm and final question papers by course, semester and shift. UU Question Bank is managed by the Machine Learning Club (UUMLC).');
+    }
+  }, [selectedQuestionId, uploadOpen]);
 
   // --- 1. USER AUTH SEED, REDIRECT RESOLUTION & SINGLE-SOURCE-OF-TRUTH LISTENER ---
   useEffect(() => {
@@ -222,6 +237,7 @@ export default function App() {
 
   // --- 2. ACADEMIC DATA SEEDER & REAL-TIME LISTENERS ---
   useEffect(() => {
+    if (!loadCatalog) return;
     let deptsInitial = false;
     let batchesInitial = false;
     let semestersInitial = false;
@@ -357,7 +373,7 @@ export default function App() {
       unsubBatches();
       unsubSemesters();
     };
-  }, []);
+  }, [loadCatalog]);
 
   // Handle successful upload to trigger catalog updates
   async function handleUploadSuccess() {
@@ -389,6 +405,7 @@ export default function App() {
       setAuthError={setAuthError}
       activeView={activeView}
       setActiveView={(view) => {
+        if (paperFromLocation()) window.history.pushState(null, '', '/');
         setActiveView(view);
         setSelectedQuestionId(null);
         setViewedUserProfile(null);
@@ -396,7 +413,7 @@ export default function App() {
       onOpenUpload={() => setUploadOpen(true)}
     >
       {/* Absolute Loading HUD while Firebase restores the session */}
-      {authLoading || academicLoading ? (
+      {authLoading || (academicLoading && !selectedQuestionId) ? (
         <div className="flex flex-col items-center justify-center min-h-[70vh] bg-slate-50 dark:bg-slate-950">
           <Loader2 className="w-12 h-12 animate-spin text-indigo-600 dark:text-indigo-400" />
           <p className="text-sm font-semibold text-slate-500 mt-3 font-display">
