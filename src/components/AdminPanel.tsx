@@ -56,8 +56,12 @@ import {
   onSnapshot 
 } from 'firebase/firestore';
 import { db } from '../firebase/config';
-import { Department, Batch, Semester, QuestionPaper, Report, UserProfile, Faculty, AuditLog, DailyVisitorStat } from '../types';
+import {
+  Department, Batch, Semester, QuestionPaper, Report, UserProfile, Faculty, AuditLog, DailyVisitorStat,
+  PAPER_SHIFTS, paperShift, PaperShift, ShiftFilter
+} from '../types';
 import EditQuestionModal from './EditQuestionModal';
+import { PaperShiftFilter } from './PaperShiftControls';
 import AuditLogsView from './AuditLogsView';
 import QuickPaperPreviewModal from './QuickPaperPreviewModal';
 import SitePopupAdminTab from './SitePopupAdminTab';
@@ -189,6 +193,8 @@ export default function AdminPanel({ currentUser, onNavigateToQuestion }: AdminP
   const [paperStatusFilter, setPaperStatusFilter] = useState<'all' | 'pending' | 'published' | 'rejected'>('pending');
   const [paperDeptFilter, setPaperDeptFilter] = useState<string>('all');
   const [paperExamFilter, setPaperExamFilter] = useState<string>('all');
+  const [paperShiftFilter, setPaperShiftFilter] = useState<ShiftFilter>('All');
+  const [savingShiftId, setSavingShiftId] = useState<string | null>(null);
   
   // User Filters
   const [userRoleFilter, setUserRoleFilter] = useState<string>('all');
@@ -736,6 +742,29 @@ export default function AdminPanel({ currentUser, onNavigateToQuestion }: AdminP
     });
   }
 
+  async function changePaperShift(paper: QuestionPaper, shift: PaperShift) {
+    const previousShift = paperShift(paper.shift);
+    if (previousShift === shift || savingShiftId) return;
+    setSavingShiftId(paper.id);
+    try {
+      await updateDoc(doc(db, 'questions', paper.id), { shift });
+      showNotif('success', `${paper.courseName} moved to the ${shift} shift.`);
+      void recordAuditLog({
+        action: 'UPDATE_PAPER',
+        category: 'Papers',
+        user: currentUser,
+        details: `Changed "${paper.courseName}" from ${previousShift} to ${shift} shift.`,
+        targetId: paper.id,
+        targetName: paper.courseName,
+        metadata: { previousShift, shift }
+      });
+    } catch {
+      showNotif('error', 'Could not change the shift. Please try again.');
+    } finally {
+      setSavingShiftId(null);
+    }
+  }
+
   async function handleVerifyQuestion(questionId: string, action: 'published' | 'rejected', feedback: string = '') {
     const targetQ = questions.find(q => q.id === questionId);
     setVerifyingPaperId(questionId);
@@ -1154,9 +1183,11 @@ export default function AdminPanel({ currentUser, onNavigateToQuestion }: AdminP
     new Set([...uniqueSemesterNames, ...defaultSemesterNames, ...customOptionList])
   ).filter(Boolean).sort(compareSemesterNames);
 
-  // Filtered Questions with Department, Status, Exam Type, and Search Query
+  // Apply the shift before computing status totals or filtering the table.
+  const shiftQuestions = useMemo(() => paperShiftFilter === 'All' ? questions :
+    questions.filter(q => paperShift(q.shift) === paperShiftFilter), [questions, paperShiftFilter]);
   const filteredQuestions = useMemo(() => {
-    return questions.filter(q => {
+    return shiftQuestions.filter(q => {
       const qCourseName = (q.courseName || '').toLowerCase();
       const qCourseCode = (q.courseCode || '').toLowerCase();
       const qTeacher = (q.teacher || '').toLowerCase();
@@ -1167,7 +1198,8 @@ export default function AdminPanel({ currentUser, onNavigateToQuestion }: AdminP
         qCourseName.includes(qSearch) ||
         qCourseCode.includes(qSearch) ||
         qTeacher.includes(qSearch) ||
-        qUploader.includes(qSearch);
+        qUploader.includes(qSearch) ||
+        paperShift(q.shift).toLowerCase().includes(qSearch);
 
       if (!matchesSearch) return false;
 
@@ -1184,7 +1216,7 @@ export default function AdminPanel({ currentUser, onNavigateToQuestion }: AdminP
 
       return true;
     });
-  }, [questions, searchQuery, paperStatusFilter, paperDeptFilter, paperExamFilter]);
+  }, [shiftQuestions, searchQuery, paperStatusFilter, paperDeptFilter, paperExamFilter]);
 
   // Filtered Users with Role, Status, and Search Query
   const filteredUsers = useMemo(() => {
@@ -2418,7 +2450,7 @@ export default function AdminPanel({ currentUser, onNavigateToQuestion }: AdminP
                   <span>Question Papers Repository</span>
                 </h3>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  Review student submissions, edit metadata, or purge invalid papers.
+                  Review papers or edit details. Changing a shift in the table saves it immediately.
                 </p>
               </div>
 
@@ -2441,10 +2473,10 @@ export default function AdminPanel({ currentUser, onNavigateToQuestion }: AdminP
               <div className="flex flex-wrap items-center gap-1.5 p-1 bg-slate-100 dark:bg-slate-900 rounded-2xl border border-slate-200/50 dark:border-slate-800/50">
                 {(['pending', 'published', 'rejected', 'all'] as const).map((status) => {
                   const count = status === 'all' 
-                    ? questions.length 
+                    ? shiftQuestions.length
                     : status === 'published'
-                    ? questions.filter(q => q.status === 'published' || !q.status).length
-                    : questions.filter(q => q.status === status).length;
+                    ? shiftQuestions.filter(q => q.status === 'published' || !q.status).length
+                    : shiftQuestions.filter(q => q.status === status).length;
                   
                   const isCurrent = paperStatusFilter === status;
                   return (
@@ -2472,8 +2504,8 @@ export default function AdminPanel({ currentUser, onNavigateToQuestion }: AdminP
                 })}
               </div>
 
-              {/* Department & Exam Dropdowns */}
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <PaperShiftFilter id="admin-filter-shift" value={paperShiftFilter} onChange={setPaperShiftFilter} />
                 <select
                   value={paperDeptFilter}
                   onChange={(e) => setPaperDeptFilter(e.target.value)}
@@ -2505,6 +2537,7 @@ export default function AdminPanel({ currentUser, onNavigateToQuestion }: AdminP
                     <th className="p-4">Course Code & Title</th>
                     <th className="p-4">Uploader</th>
                     <th className="p-4">Hierarchy</th>
+                    <th className="p-4">Shift</th>
                     <th className="p-4">Term</th>
                     <th className="p-4">Status</th>
                     <th className="p-4">Views / DLs</th>
@@ -2544,6 +2577,18 @@ export default function AdminPanel({ currentUser, onNavigateToQuestion }: AdminP
                           <span className="font-semibold text-slate-700 dark:text-slate-300">
                             {dept ? dept.code : 'General'}
                           </span>
+                        </td>
+
+                        <td className="p-4">
+                          <select
+                            aria-label={`Shift for ${q.courseCode} ${q.courseName}`}
+                            value={paperShift(q.shift)}
+                            onChange={e => changePaperShift(q, paperShift(e.target.value))}
+                            disabled={savingShiftId !== null}
+                            className="rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1.5 font-medium text-slate-800 dark:text-slate-200 disabled:opacity-60"
+                          >
+                            {PAPER_SHIFTS.map(shift => <option key={shift} value={shift}>{shift}</option>)}
+                          </select>
                         </td>
 
                         {/* Term */}
@@ -2649,7 +2694,7 @@ export default function AdminPanel({ currentUser, onNavigateToQuestion }: AdminP
 
                   {filteredQuestions.length === 0 && (
                     <tr>
-                      <td colSpan={7} className="text-center p-12 text-slate-400">
+                      <td colSpan={8} className="text-center p-12 text-slate-400">
                         No question papers found matching your current filter.
                       </td>
                     </tr>

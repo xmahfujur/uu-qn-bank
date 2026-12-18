@@ -35,7 +35,7 @@ import {
   onSnapshot
 } from 'firebase/firestore';
 import { db } from '../firebase/config';
-import { UserProfile, QuestionPaper } from '../types';
+import { UserProfile, QuestionPaper, paperShift } from '../types';
 import EditQuestionModal from './EditQuestionModal';
 import { deleteQuestionWithImages } from '../utils/deleteQuestion';
 
@@ -558,7 +558,7 @@ export default function Profile({ currentUser, onNavigateToQuestion, onProfileUp
                   <div className="space-y-1">
                     <p className="text-[10px] font-mono text-slate-500">{q.courseCode}</p>
                     <h4 className="font-semibold text-sm text-slate-800 dark:text-slate-200">{q.courseName}</h4>
-                    <p className="text-xs text-slate-500">Exam Type: {q.examType}</p>
+                    <p className="text-xs text-slate-500">{q.examType} Exam · {paperShift(q.shift)} Shift</p>
                   </div>
                   <Eye className="w-4 h-4 text-slate-400" />
                 </div>
@@ -590,7 +590,7 @@ export default function Profile({ currentUser, onNavigateToQuestion, onProfileUp
                       <span className={`px-1.5 py-0.5 text-[9px] font-semibold rounded ${
                         q.examType === 'Mid' ? 'bg-amber-100 dark:bg-amber-950/40 text-amber-600' : 'bg-emerald-100 dark:bg-emerald-950/40 text-emerald-600'
                       }`}>
-                        {q.examType}
+                        {q.examType} · {paperShift(q.shift)} Shift
                       </span>
                     </div>
                     <h4 className="font-semibold text-sm text-slate-800 dark:text-slate-200">{q.courseName}</h4>
@@ -667,7 +667,7 @@ export default function Profile({ currentUser, onNavigateToQuestion, onProfileUp
 
                 <div className="p-3 bg-slate-50 dark:bg-slate-900/60 rounded-xl border border-slate-200/60 dark:border-slate-800 text-xs space-y-1.5">
                   <p className="font-semibold text-slate-800 dark:text-slate-200">{questionToDelete.courseCode} - {questionToDelete.courseName}</p>
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400">Exam: {questionToDelete.examType}</p>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">{questionToDelete.examType} Exam · {paperShift(questionToDelete.shift)} Shift</p>
                   <div className="pt-2 border-t border-slate-200 dark:border-slate-800 flex items-center gap-1.5 text-amber-600 dark:text-amber-400">
                     <AlertTriangle className="w-4 h-4 shrink-0" />
                     <span>All uploaded image pages will automatically be deleted from ImgBB as well.</span>

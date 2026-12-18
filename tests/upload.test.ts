@@ -5,6 +5,7 @@ import { readFileSync } from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
 import { test } from 'node:test';
 import { configuredKeys, uploadImage } from '../lib/imgbb.js';
+import { PAPER_SHIFTS, paperShift } from '../src/types.js';
 import uploadHandler from '../api/upload.js';
 import {
   optimizeImageFile, runWithConcurrency, uploadedPageLinks, uploadQuestionPage,
@@ -17,6 +18,16 @@ const success = (name = 'page') => Response.json({
 });
 const error = (status: number, message: string) =>
   Response.json({ error: { message } }, { status, headers: { 'Retry-After': '20' } });
+
+test('existing papers and drafts default to Day while Evening survives a round trip', () => {
+  assert.deepEqual(PAPER_SHIFTS, ['Day', 'Evening']);
+  assert.equal(paperShift(undefined), 'Day');
+  assert.equal(paperShift(null), 'Day');
+  assert.equal(paperShift(''), 'Day');
+  for (const shift of PAPER_SHIFTS) {
+    assert.equal(paperShift(JSON.parse(JSON.stringify({ shift })).shift), shift);
+  }
+});
 
 test('parses multi-key, numbered and legacy settings without duplicates', () => {
   assert.deepEqual(configuredKeys({

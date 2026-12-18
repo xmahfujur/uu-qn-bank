@@ -56,7 +56,8 @@ import {
   getDoc 
 } from 'firebase/firestore';
 import { db } from '../firebase/config';
-import { Department, Batch, Semester, ExamType } from '../types';
+import { Department, Batch, Semester, ExamType, PaperShift, paperShift } from '../types';
+import { PaperShiftField } from './PaperShiftControls';
 import { sortSemestersDescending } from '../utils/semesterSort';
 import { sortDepartmentsAlphabetically } from '../utils/departmentSort';
 import { formatImageUrl } from '../utils/imageUrl';
@@ -127,6 +128,7 @@ export default function UploadModal({ isOpen, onClose, currentUser, onUploadSucc
   const [selectedBatch, setSelectedBatch] = useState<string>(() => getDraftValue('selectedBatch', ''));
   const [selectedSemester, setSelectedSemester] = useState<string>(() => getDraftValue('selectedSemester', ''));
   const [examType, setExamType] = useState<ExamType>(() => getDraftValue('examType', 'Mid'));
+  const [shift, setShift] = useState<PaperShift>(() => paperShift(getDraftValue('shift', 'Day')));
   const [courseCode, setCourseCode] = useState<string>(() => getDraftValue('courseCode', ''));
   const [courseName, setCourseName] = useState<string>(() => getDraftValue('courseName', ''));
   const [teacher, setTeacher] = useState<string>(() => getDraftValue('teacher', ''));
@@ -246,7 +248,7 @@ export default function UploadModal({ isOpen, onClose, currentUser, onUploadSucc
   );
 
   const hasDraft = Boolean(selectedDept || selectedBatch || selectedSemester || courseCode ||
-    courseName || teacher || imageUrls.length || pdfUrl || examType !== 'Mid');
+    courseName || teacher || imageUrls.length || pdfUrl || examType !== 'Mid' || shift !== 'Day');
 
   useEffect(() => {
     try {
@@ -254,13 +256,13 @@ export default function UploadModal({ isOpen, onClose, currentUser, onUploadSucc
         localStorage.removeItem('uu_qn_bank_upload_draft');
         return;
       }
-      const draft = { selectedDept, selectedBatch, selectedSemester, examType,
+      const draft = { selectedDept, selectedBatch, selectedSemester, examType, shift,
         courseCode, courseName, teacher, imageUrls, deleteUrls, pdfUrl };
       localStorage.setItem('uu_qn_bank_upload_draft', JSON.stringify(draft));
     } catch (e) {
       console.error('Error saving draft:', e);
     }
-  }, [hasDraft, selectedDept, selectedBatch, selectedSemester, examType,
+  }, [hasDraft, selectedDept, selectedBatch, selectedSemester, examType, shift,
     courseCode, courseName, teacher, imageUrls, deleteUrls, pdfUrl]);
 
   const [croppingPageIndex, setCroppingPageIndex] = useState<number | null>(null);
@@ -867,7 +869,8 @@ export default function UploadModal({ isOpen, onClose, currentUser, onUploadSucc
         departmentId: selectedDept,
         batchId: selectedBatch,
         semesterId: selectedSemester,
-        examType: examType,
+        examType,
+        shift,
         uploadedByUID: currentUser.uid,
         uploadedByUsername: resolvedUsername,
         uploadedAt: new Date().toISOString(),
@@ -920,6 +923,7 @@ export default function UploadModal({ isOpen, onClose, currentUser, onUploadSucc
     setSelectedBatch('');
     setSelectedSemester('');
     setExamType('Mid');
+    setShift('Day');
     setCourseCode('');
     setCourseName('');
     setTeacher('');
@@ -1054,6 +1058,8 @@ export default function UploadModal({ isOpen, onClose, currentUser, onUploadSucc
               </select>
             </div>
           </div>
+
+          <PaperShiftField value={shift} onChange={setShift} />
 
           {/* Exam Type Selector */}
           <div>

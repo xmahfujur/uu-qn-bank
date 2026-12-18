@@ -66,6 +66,7 @@
         "batchId": { "type": "string" },
         "semesterId": { "type": "string" },
         "examType": { "type": "string", "enum": ["Mid", "Final"] },
+        "shift": { "type": "string", "enum": ["Day", "Evening"], "default": "Day" },
         "uploadedByUID": { "type": "string" },
         "uploadedByUsername": { "type": "string" },
         "uploadedAt": { "type": "string" },

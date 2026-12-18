@@ -31,6 +31,14 @@ export interface Semester {
 }
 
 export type ExamType = 'Mid' | 'Final';
+export const PAPER_SHIFTS = ['Day', 'Evening'] as const;
+export type PaperShift = typeof PAPER_SHIFTS[number];
+export type ShiftFilter = PaperShift | 'All';
+
+// Papers and drafts created before the shift selector all belong to Day.
+export function paperShift(value: unknown): PaperShift {
+  return value === 'Evening' ? 'Evening' : 'Day';
+}
 
 export interface QuestionPaper {
   id: string;
@@ -45,6 +53,7 @@ export interface QuestionPaper {
   batchId: string;
   semesterId: string;
   examType: ExamType;
+  shift?: PaperShift;
   uploadedByUID: string;
   uploadedByUsername: string;
   uploadedAt: string;

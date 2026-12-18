@@ -26,7 +26,7 @@ import {
   where
 } from 'firebase/firestore';
 import { db } from '../firebase/config';
-import { Department, QuestionPaper, Semester, UserProfile } from '../types';
+import { Department, QuestionPaper, Semester, UserProfile, paperShift } from '../types';
 import UserAvatar from './UserAvatar';
 import { formatImageUrl } from '../utils/imageUrl';
 
@@ -448,7 +448,7 @@ export default function PublicProfile({
                               {q.courseCode || 'GENERAL'}
                             </span>
                             <span aria-hidden="true">·</span>
-                            <span>{q.examType === 'Mid' ? 'Mid-Term' : 'Final Exam'}</span>
+                            <span>{q.examType === 'Mid' ? 'Mid-Term' : 'Final Exam'} · {paperShift(q.shift)} Shift</span>
                             {deptObj && (
                               <>
                                 <span aria-hidden="true">·</span>

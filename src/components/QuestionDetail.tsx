@@ -36,7 +36,7 @@ import {
   addDoc 
 } from 'firebase/firestore';
 import { db } from '../firebase/config';
-import { QuestionPaper, ExamType } from '../types';
+import { QuestionPaper, ExamType, paperShift } from '../types';
 import EditQuestionModal from './EditQuestionModal';
 import { deleteQuestionWithImages } from '../utils/deleteQuestion';
 import UserAvatar from './UserAvatar';
@@ -279,7 +279,7 @@ export default function QuestionDetail({
       setQuestion(prev => prev ? { ...prev, downloads: prev.downloads + 1 } : null);
 
       const displaySemester = semester?.name || 'Semester';
-      const baseFilename = sanitizeFilename(`${question.courseCode}_${question.courseName}_${question.examType}_${displaySemester}`);
+      const baseFilename = sanitizeFilename(`${question.courseCode}_${question.courseName}_${paperShift(question.shift)}_${question.examType}_${displaySemester}`);
 
       // Handle PDF format
       if (question.pdfUrl) {
@@ -768,6 +768,10 @@ export default function QuestionDetail({
                 </span>
               </div>
               <div className="flex items-center justify-between">
+                <span className="text-slate-400 font-medium">Shift</span>
+                <span className="font-semibold text-slate-800 dark:text-slate-200">{paperShift(question.shift)}</span>
+              </div>
+              <div className="flex items-center justify-between">
                 <span className="text-slate-400 font-medium">Exam Semester</span>
                 <span className="font-semibold text-slate-800 dark:text-slate-200">
                   {semester ? semester.name : 'Loading...'}
@@ -924,7 +928,7 @@ export default function QuestionDetail({
                   <div className="space-y-0.5">
                     <p className="text-[10px] font-mono text-slate-500">{q.courseCode}</p>
                     <h5 className="font-bold text-xs text-slate-800 dark:text-slate-100 line-clamp-1">{q.courseName}</h5>
-                    <p className="text-[10px] text-slate-400">{q.examType} Exam</p>
+                    <p className="text-[10px] text-slate-400">{q.examType} Exam · {paperShift(q.shift)} Shift</p>
                   </div>
                   <ChevronRight className="w-4 h-4 text-slate-400" />
                 </div>
@@ -1033,7 +1037,7 @@ export default function QuestionDetail({
 
             <div className="p-3 bg-slate-50 dark:bg-slate-900/60 rounded-xl border border-slate-200/60 dark:border-slate-800 text-xs space-y-1.5">
               <p className="font-semibold text-slate-800 dark:text-slate-200">{question.courseCode} - {question.courseName}</p>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400">Exam: {question.examType}</p>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">{question.examType} Exam · {paperShift(question.shift)} Shift</p>
               <div className="pt-2 border-t border-slate-200 dark:border-slate-800 flex items-center gap-1.5 text-amber-600 dark:text-amber-400">
                 <AlertTriangle className="w-4 h-4 shrink-0" />
                 <span>All uploaded image pages will automatically be deleted from ImgBB as well.</span>

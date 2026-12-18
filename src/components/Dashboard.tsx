@@ -54,7 +54,8 @@ import {
   onSnapshot
 } from 'firebase/firestore';
 import { db } from '../firebase/config';
-import { Department, Batch, Semester, QuestionPaper, ExamType, AcademicEvent } from '../types';
+import { Department, Batch, Semester, QuestionPaper, ExamType, AcademicEvent, paperShift, ShiftFilter } from '../types';
+import { PaperShiftFilter } from './PaperShiftControls';
 import { sortSemesterNamesDescending, sortSemestersDescending } from '../utils/semesterSort';
 import UserAvatar from './UserAvatar';
 
@@ -255,6 +256,7 @@ export default function Dashboard({
     setSelectedBatchId('all');
     setSelectedSemesterName('all');
     setFilterExamType('All');
+    setFilterShift('All');
     setSortBy('newest');
     setSearchQuery('');
     setCurrentDept(null);
@@ -264,7 +266,7 @@ export default function Dashboard({
   };
 
   // Data Loading
-  const [questions, setQuestions] = useState<QuestionPaper[]>([]);
+  const [allQuestions, setAllQuestions] = useState<QuestionPaper[]>([]);
   const [loadingQuestions, setLoadingQuestions] = useState(false);
   
   // Search & Filter state
@@ -273,6 +275,7 @@ export default function Dashboard({
   const prefersReducedMotion = useReducedMotion();
   const [headlineIndex, setHeadlineIndex] = useState(0);
   const [filterExamType, setFilterExamType] = useState<string>('All');
+  const [filterShift, setFilterShift] = useState<ShiftFilter>('All');
   const [sortBy, setSortBy] = useState<string>('newest'); // newest, oldest, views, downloads, likes
 
   const SEARCH_HEADLINES = [
@@ -426,7 +429,7 @@ export default function Dashboard({
       querySnapshot.forEach((doc) => {
         qList.push({ id: doc.id, ...doc.data() } as QuestionPaper);
       });
-      setQuestions(qList);
+      setAllQuestions(qList);
       setLoadingQuestions(false);
     }, (err) => {
       console.error('Error loading question papers:', err);
@@ -466,7 +469,7 @@ export default function Dashboard({
           }).catch(() => {});
         }
         // Update local state
-        setQuestions(prev => prev.map(q => q.id === question.id ? {
+        setAllQuestions(prev => prev.map(q => q.id === question.id ? {
           ...q,
           likes: q.likes - 1,
           likedBy: likedArray.filter(id => id !== currentUser.uid)
@@ -483,7 +486,7 @@ export default function Dashboard({
           }).catch(() => {});
         }
         // Update local state
-        setQuestions(prev => prev.map(q => q.id === question.id ? {
+        setAllQuestions(prev => prev.map(q => q.id === question.id ? {
           ...q,
           likes: q.likes + 1,
           likedBy: [...likedArray, currentUser.uid]
@@ -512,7 +515,7 @@ export default function Dashboard({
         await updateDoc(qDocRef, {
           bookmarks: arrayRemove(currentUser.uid)
         });
-        setQuestions(prev => prev.map(q => q.id === question.id ? {
+        setAllQuestions(prev => prev.map(q => q.id === question.id ? {
           ...q,
           bookmarks: bookmarkArray.filter(id => id !== currentUser.uid)
         } : q));
@@ -521,7 +524,7 @@ export default function Dashboard({
         await updateDoc(qDocRef, {
           bookmarks: arrayUnion(currentUser.uid)
         });
-        setQuestions(prev => prev.map(q => q.id === question.id ? {
+        setAllQuestions(prev => prev.map(q => q.id === question.id ? {
           ...q,
           bookmarks: [...bookmarkArray, currentUser.uid]
         } : q));
@@ -560,12 +563,12 @@ export default function Dashboard({
       await updateDoc(qDocRef, {
         downloads: increment(1)
       });
-      setQuestions(prev => prev.map(q => q.id === question.id ? { ...q, downloads: q.downloads + 1 } : q));
+      setAllQuestions(prev => prev.map(q => q.id === question.id ? { ...q, downloads: q.downloads + 1 } : q));
 
       // Resolve semester and department name
       const semesterObj = semesters.find(s => s.id === question.semesterId);
       const displaySemester = semesterObj?.name || 'Semester';
-      const baseFilename = sanitizeFilename(`${question.courseCode}_${question.courseName}_${question.examType}_${displaySemester}`);
+      const baseFilename = sanitizeFilename(`${question.courseCode}_${question.courseName}_${paperShift(question.shift)}_${question.examType}_${displaySemester}`);
 
       // Handle PDF format
       if (question.pdfUrl) {
@@ -694,7 +697,7 @@ export default function Dashboard({
         reportCount: increment(1)
       });
 
-      setQuestions(prev => prev.map(q => q.id === reportingQuestion.id ? { ...q, reportCount: q.reportCount + 1 } : q));
+      setAllQuestions(prev => prev.map(q => q.id === reportingQuestion.id ? { ...q, reportCount: q.reportCount + 1 } : q));
 
       showToast('success', 'Thank you. Report submitted for admin moderation review.');
       setReportingQuestion(null);
@@ -726,6 +729,13 @@ export default function Dashboard({
     Array.from(new Set(rawSemestersPool.map(s => s.name.trim()))).filter(Boolean)
   );
 
+  // Keep the cards and all academic folder counts in the same shift and access scope.
+  const isPrivileged = currentUser?.role === 'super_admin' || currentUser?.role === 'moderator';
+  const questions = allQuestions.filter(q =>
+    (isPrivileged || q.status === 'published' || !q.status) &&
+    (filterShift === 'All' || paperShift(q.shift) === filterShift)
+  );
+
   // Helper to count questions matching a specific semester name within current department/batch scope
   const getSemesterQuestionCount = (semName: string) => {
     const semNameLower = semName.trim().toLowerCase();
@@ -746,7 +756,8 @@ export default function Dashboard({
     selectedDeptId !== 'all' || 
     selectedBatchId !== 'all' || 
     selectedSemesterName !== 'all' || 
-    filterExamType !== 'All' || 
+    filterExamType !== 'All' ||
+    filterShift !== 'All' ||
     searchQuery.trim() !== '' ||
     currentDept !== null ||
     currentBatch !== null ||
@@ -759,31 +770,26 @@ export default function Dashboard({
   if (selectedBatchId !== 'all') activeFilterCount++;
   if (selectedSemesterName !== 'all') activeFilterCount++;
   if (filterExamType !== 'All') activeFilterCount++;
+  if (filterShift !== 'All') activeFilterCount++;
   if (searchQuery.trim() !== '') activeFilterCount++;
   if (currentDept !== null) activeFilterCount++;
   if (currentBatch !== null) activeFilterCount++;
   if (currentSemester !== null) activeFilterCount++;
   if (currentExamType !== null) activeFilterCount++;
 
-  // Base list of accessible questions
-  const isPrivileged = currentUser?.role === 'super_admin' || currentUser?.role === 'moderator';
-  const baseQuestions = isPrivileged 
-    ? questions 
-    : questions.filter(q => q.status === 'published' || !q.status);
-
   // Curated Subsets for Homepage & Recommendations
   // Top 5 Trending Question Papers
-  const trendingPapers = [...baseQuestions]
+  const trendingPapers = [...questions]
     .sort((a, b) => ((b.views * 1.5 + (b.likes || 0) * 3 + (b.downloads || 0) * 2) - (a.views * 1.5 + (a.likes || 0) * 3 + (a.downloads || 0) * 2)))
     .slice(0, 5);
 
   // Top 5 Recently Added Question Papers
-  const recentlyAddedPapers = [...baseQuestions]
+  const recentlyAddedPapers = [...questions]
     .sort((a, b) => new Date(b.uploadedAt).getTime() - new Date(a.uploadedAt).getTime())
     .slice(0, 5);
 
   // Filter logic based on hierarchy selectors & smart filters
-  let filtered = baseQuestions;
+  let filtered = questions;
 
   // Filter by Department
   const activeDeptId = selectedDeptId !== 'all' ? selectedDeptId : (currentDept ? currentDept.id : null);
@@ -840,7 +846,7 @@ export default function Dashboard({
       const year = (q as any).year ? String((q as any).year).toLowerCase() : '';
       const session = ((q as any).session || '').toLowerCase();
 
-      const combinedText = `${courseName} ${courseCode} ${teacher} ${uploader} ${deptName} ${deptCode} ${batchName} ${semName} ${examTypeTerms} ${year} ${session}`;
+      const combinedText = `${courseName} ${courseCode} ${teacher} ${uploader} ${deptName} ${deptCode} ${batchName} ${semName} ${examTypeTerms} ${year} ${session} ${paperShift(q.shift).toLowerCase()} shift`;
 
       return tokens.every(token => combinedText.includes(token));
     });
@@ -1010,6 +1016,9 @@ export default function Dashboard({
 
             {/* Academic Context Tags */}
             <div className="flex flex-wrap items-center gap-1.5 pt-1">
+              <span className="px-2 py-0.5 rounded-md text-[11px] font-semibold bg-indigo-50 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300">
+                {paperShift(q.shift)} Shift
+              </span>
               {semLabel && (
                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
                   <Calendar className="w-3 h-3 text-slate-400" />
@@ -1176,7 +1185,7 @@ export default function Dashboard({
                     </span>
                   )}
                 </div>
-                <p className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400 hidden sm:block">Filter questions by Department, Batch, Semester, and Exam Category</p>
+                <p className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400 hidden sm:block">Filter by department, batch, shift, semester and exam type</p>
               </div>
             </div>
 
@@ -1303,6 +1312,13 @@ export default function Dashboard({
               </span>
             )}
 
+            {filterShift !== 'All' && (
+              <button type="button" onClick={() => setFilterShift('All')} aria-label="Remove shift filter"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 rounded-lg font-semibold">
+                {filterShift} Shift <X className="w-3 h-3" />
+              </button>
+            )}
+
             {filterExamType !== 'All' && (
               <span className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 rounded-lg font-semibold border border-amber-200/60 dark:border-amber-800/60 shadow-2xs">
                 <span>Exam: {filterExamType === 'Mid' ? 'Mid-Term' : 'Final'}</span>
@@ -1349,8 +1365,7 @@ export default function Dashboard({
               className="overflow-hidden"
             >
               <div className="p-4 sm:p-5 space-y-4">
-                {/* 4 Multi-Select Smart Filters */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3 sm:gap-4">
                   
                   {/* 1. Department Selector */}
                   <div className="space-y-1.5">
@@ -1411,7 +1426,16 @@ export default function Dashboard({
                     </select>
                   </div>
 
-                  {/* 3. Semester Selector */}
+                  <div className="space-y-1.5">
+                    <label htmlFor="smart-filter-shift" className="text-xs font-bold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
+                      <Clock className="w-3.5 h-3.5 text-indigo-500" />
+                      Shift
+                    </label>
+                    <PaperShiftFilter id="smart-filter-shift" value={filterShift} onChange={setFilterShift}
+                      className="w-full px-3 py-2.5 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl text-xs font-semibold text-slate-800 dark:text-slate-200 cursor-pointer" />
+                  </div>
+
+                  {/* Semester Selector */}
                   <div className="space-y-1.5">
                     <label htmlFor="smart-filter-semester" className="text-xs font-bold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
                       <Calendar className="w-3.5 h-3.5 text-indigo-500" />
@@ -1435,8 +1459,8 @@ export default function Dashboard({
                     </select>
                   </div>
 
-                  {/* 4. Exam Type & Sorting Selector */}
-                  <div className="space-y-1.5">
+                  {/* Exam Type & Sorting Selector */}
+                  <div className="space-y-1.5 sm:col-span-2">
                     <label className="text-xs font-bold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
                       <Filter className="w-3.5 h-3.5 text-amber-500" />
                       <span>Exam & Sorting</span>
@@ -1865,6 +1889,8 @@ export default function Dashboard({
                     View All
                   </button>
                 </div>
+
+                <PaperShiftFilter id="filter-shift-select" value={filterShift} onChange={setFilterShift} />
 
                 {/* Exam type filter dropdown */}
                 {!currentExamType && (

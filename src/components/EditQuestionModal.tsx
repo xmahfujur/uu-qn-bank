@@ -25,7 +25,8 @@ import {
   where 
 } from 'firebase/firestore';
 import { db } from '../firebase/config';
-import { Department, Batch, Semester, ExamType, QuestionPaper } from '../types';
+import { Department, Batch, Semester, ExamType, QuestionPaper, PaperShift, paperShift } from '../types';
+import { PaperShiftField } from './PaperShiftControls';
 import { sortSemestersDescending } from '../utils/semesterSort';
 import { sortDepartmentsAlphabetically } from '../utils/departmentSort';
 import { formatImageUrl, handleImageError } from '../utils/imageUrl';
@@ -57,6 +58,7 @@ export default function EditQuestionModal({ isOpen, onClose, question, currentUs
   const [selectedBatch, setSelectedBatch] = useState('');
   const [selectedSemester, setSelectedSemester] = useState('');
   const [examType, setExamType] = useState<ExamType>('Mid');
+  const [shift, setShift] = useState<PaperShift>('Day');
   const [courseCode, setCourseCode] = useState('');
   const [courseName, setCourseName] = useState('');
   const [teacher, setTeacher] = useState('');
@@ -122,6 +124,7 @@ export default function EditQuestionModal({ isOpen, onClose, question, currentUs
       setSelectedBatch(question.batchId || '');
       setSelectedSemester(question.semesterId || '');
       setExamType(question.examType || 'Mid');
+      setShift(paperShift(question.shift));
       setCourseCode(question.courseCode === 'N/A' ? '' : question.courseCode || '');
       setCourseName(question.courseName || '');
       setTeacher(question.teacher === 'Not Specified' ? '' : question.teacher || '');
@@ -349,7 +352,8 @@ export default function EditQuestionModal({ isOpen, onClose, question, currentUs
         departmentId: selectedDept,
         batchId: selectedBatch,
         semesterId: selectedSemester,
-        examType: examType
+        examType,
+        shift
       };
 
       const docRef = doc(db, 'questions', question.id);
@@ -374,6 +378,8 @@ export default function EditQuestionModal({ isOpen, onClose, question, currentUs
             courseCode: courseCode.trim(),
             courseName: courseName.trim(),
             examType,
+            previousShift: paperShift(question.shift),
+            shift,
             imagesCount: imageUrls.length
           }
         });
@@ -500,6 +506,8 @@ export default function EditQuestionModal({ isOpen, onClose, question, currentUs
               </select>
             </div>
           </div>
+
+          <PaperShiftField value={shift} onChange={setShift} />
 
           {/* Exam Type Selector */}
           <div>

@@ -19,7 +19,7 @@ import {
   Building2,
   GraduationCap
 } from 'lucide-react';
-import { QuestionPaper, Department, Batch, Semester } from '../types';
+import { QuestionPaper, Department, Batch, Semester, paperShift } from '../types';
 import { formatImageUrl, handleImageError } from '../utils/imageUrl';
 
 interface QuickPaperPreviewModalProps {
@@ -251,7 +251,7 @@ export default function QuickPaperPreviewModal({
                     <GraduationCap className="w-3.5 h-3.5" /> Batch
                   </span>
                   <span className="font-semibold text-slate-800 dark:text-slate-200">
-                    {batch ? batch.name : 'Unknown'}
+                    {batch ? batch.name : 'Unknown'} · {paperShift(question.shift)} Shift
                   </span>
                 </div>
                 <div className="flex items-center justify-between text-xs">
