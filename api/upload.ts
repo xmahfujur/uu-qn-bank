@@ -127,6 +127,9 @@ export default async function handler(req: VercelLikeRequest, res: VercelLikeRes
 
   // Keep the existing small-image fallback for provider blocks. Never reuse a
   // client-supplied filename as the document ID for simultaneous uploads.
+  if (!['image/jpeg', 'image/jpg', 'image/png', 'image/webp', 'image/gif'].includes(mimeType)) {
+    return sendJson(res, 400, { success: false, retryable: false, error: 'Convert this page to JPG or PNG.' });
+  }
   if (file.buffer.length > 680 * 1024) {
     return sendJson(res, 413, {
       success: false, retryable: false,

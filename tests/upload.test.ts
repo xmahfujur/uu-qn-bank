@@ -60,6 +60,25 @@ test('rate-limited keys cool down and do not expose provider messages', async t 
   assert.equal(upstream.mock.callCount(), 2);
 });
 
+test('ImgBB 111 triggers one base64 retry on the same key with identical bytes', async t => {
+  const rejection = () => Response.json({ error: { code: 111 } }, { status: 400 });
+  const upstream = t.mock.method(globalThis, 'fetch', async (_url: string, init: RequestInit) => {
+    const form = init.body as FormData;
+    assert.equal(form.get('key'), 'sample-key');
+    const value = form.get('image');
+    if (typeof value !== 'string') return rejection();
+    assert.equal(value, Buffer.from(await image.arrayBuffer()).toString('base64'));
+    return success();
+  });
+  const result = await uploadImage(['sample-key'], image, 'page');
+  assert.equal(result.success, true);
+  assert.equal(upstream.mock.callCount(), 2);
+  upstream.mock.mockImplementation(async () => rejection());
+  const fallback = await uploadImage(['sample-key'], image, 'page');
+  assert.ok(fallback.success === false && fallback.status === 403);
+  assert.equal(upstream.mock.callCount(), 4);
+});
+
 test('invalid images stop immediately, invalid credentials stop after the last key', async t => {
   const upstream = t.mock.method(globalThis, 'fetch', async () => error(400, 'Bad image'));
   const keys = ['first', 'second'];

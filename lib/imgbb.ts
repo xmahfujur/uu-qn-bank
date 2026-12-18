@@ -68,11 +68,24 @@ export async function uploadImage(keys: string[], image: Blob, name: string): Pr
       form.append('key', slot.key);
       form.append('name', name);
       form.append('image', image, `${name}.jpg`);
-      const response = await fetch('https://api.imgbb.com/1/upload', {
-        method: 'POST', body: form, signal: deadline, redirect: 'error',
-        headers: { Accept: 'application/json' }
-      });
-      const body = await response.json().catch(() => null);
+      const send = async () => {
+        const response = await fetch('https://api.imgbb.com/1/upload', {
+          method: 'POST', body: form, signal: deadline, redirect: 'error',
+          headers: { Accept: 'application/json' }
+        });
+        return { response, body: await response.json().catch(() => null) };
+      };
+      let { response, body } = await send();
+      // Vercel can receive HTTP 400 / 111 for a binary multipart upload that
+      // works locally. Retry the same bytes as a text field on the same key.
+      if (response.status === 400 && Number(body?.error?.code) === 111) {
+        form.set('image', Buffer.from(await image.arrayBuffer()).toString('base64'));
+        ({ response, body } = await send());
+        if (response.status === 400 && Number(body?.error?.code) === 111) {
+          console.warn('[upload] Both encodings rejected by ImgBB', { code: 111, bytes: image.size });
+          return { success: false, status: 403, retryable: false, error: 'ImgBB could not store this page.' };
+        }
+      }
       const data = body?.data;
       if (response.ok && body?.success && typeof data?.url === 'string' && data.url.trim()) {
         return {
