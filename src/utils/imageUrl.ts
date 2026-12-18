@@ -55,6 +55,7 @@ export async function handleImageError(
 ) {
   const target = e.currentTarget;
   const currentSrc = target.src || '';
+  if (currentSrc.startsWith('https://placehold.co/')) return;
 
   // Prevent infinite retry loops
   if (target.dataset.hasFailedTwice === 'true') {

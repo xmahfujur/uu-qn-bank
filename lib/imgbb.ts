@@ -93,6 +93,11 @@ export async function uploadImage(keys: string[], image: Blob, name: string): Pr
       } else if (status === 403 || Number(body?.error?.code) === 103 || /forbidden/i.test(message)) {
         blocked = true;
       } else if (status >= 400 && status < 500 && status !== 408) {
+        // Keep enough information to diagnose production rejections without
+        // collecting file names, provider messages, image links or secrets.
+        console.warn('[upload] ImgBB rejected image', {
+          status, code: Number(body?.error?.code) || undefined, bytes: image.size
+        });
         return { success: false, status: status === 413 ? 413 : 400, retryable: false,
           error: 'ImgBB rejected this image. Try a smaller JPG or PNG.' };
       } else {

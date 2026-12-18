@@ -13,6 +13,8 @@ import {
 import {
   auth,
   db,
+  finishGoogleRedirect,
+  prepareGoogleSignIn,
   syncUserProfile,
   AuthErrorInfo
 } from './firebase/config';
@@ -129,6 +131,11 @@ export default function App() {
   useEffect(() => {
     let isMounted = true;
     let unsubUserDoc: (() => void) | null = null;
+
+    prepareGoogleSignIn();
+    void finishGoogleRedirect().then(error => {
+      if (isMounted && error && !auth.currentUser) setAuthError(error);
+    });
 
     const unsubscribeAuth = onAuthStateChanged(auth, async (firebaseUser) => {
       if (unsubUserDoc) {

@@ -2,7 +2,9 @@ import { initializeApp } from 'firebase/app';
 import {
   getAuth,
   GoogleAuthProvider,
+  getRedirectResult,
   signInWithPopup,
+  signInWithRedirect,
   signOut,
   User as FirebaseUser
 } from 'firebase/auth';
@@ -31,6 +33,43 @@ export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({
   prompt: 'select_account'
 });
+
+const pendingGoogleRedirect = 'uu_google_redirect';
+let redirectResult: Promise<AuthErrorInfo | null> | undefined;
+
+// Desktop Firebase loads its helper iframe lazily before window.open(). On a
+// slow connection that can consume the browser's entire click activation.
+// Warm the same resolver that Firebase already starts early on mobile. The
+// optional hook is an SDK implementation detail, never required for sign-in.
+export function prepareGoogleSignIn() {
+  if (isInAppBrowser() || auth.currentUser) return;
+  const resolver = (auth as typeof auth & {
+    _popupRedirectResolver?: { _initialize?: (instance: typeof auth) => Promise<unknown> };
+  })._popupRedirectResolver;
+  void resolver?._initialize?.(auth).catch(() => {});
+}
+
+export function finishGoogleRedirect() {
+  return redirectResult ??= (async (): Promise<AuthErrorInfo | null> => {
+    let pending = false;
+    try { pending = sessionStorage.getItem(pendingGoogleRedirect) === '1'; } catch {}
+    try {
+      const result = await getRedirectResult(auth);
+      if (pending && !result && !auth.currentUser) {
+        return {
+          category: 'blocked', code: 'auth/redirect-incomplete',
+          title: 'Google sign-in did not finish',
+          message: 'Try signing in again using the Google window. Allow popups for this site if your browser asks.'
+        };
+      }
+      return null;
+    } catch (error) {
+      return mapFirebaseAuthError(error);
+    } finally {
+      try { sessionStorage.removeItem(pendingGoogleRedirect); } catch {}
+    }
+  })();
+}
 
 export type AuthErrorCategory =
   | 'blocked'
@@ -74,7 +113,7 @@ export function isInAppBrowser(userAgent?: string): boolean {
  */
 export function mapFirebaseAuthError(err: any): AuthErrorInfo | null {
   const code: string = err?.code || 'auth/unknown';
-  console.error('[Firebase Auth Error]', code, err?.message || err, err);
+  console.error('[Firebase Auth Error]', code);
 
   // User intentionally dismissed popup — do nothing
   if (code === 'auth/popup-closed-by-user' || code === 'auth/user-cancelled') {
@@ -137,6 +176,7 @@ export function mapFirebaseAuthError(err: any): AuthErrorInfo | null {
 
 export type SignInActionResult =
   | { status: 'in-app-browser' }
+  | { status: 'redirecting' }
   | { status: 'signed-in'; user: FirebaseUser }
   | { status: 'cancelled' }
   | { status: 'error'; error: AuthErrorInfo };
@@ -153,7 +193,17 @@ export function startGoogleSignIn(): Promise<SignInActionResult> {
   // Open directly from the click so mobile and desktop browsers retain user activation.
   return signInWithPopup(auth, googleProvider)
     .then((cred) => ({ status: 'signed-in' as const, user: cred.user }))
-    .catch((err) => {
+    .catch(async (err) => {
+      if (err?.code === 'auth/popup-blocked') {
+        try {
+          try { sessionStorage.setItem(pendingGoogleRedirect, '1'); } catch {}
+          await signInWithRedirect(auth, googleProvider);
+          return { status: 'redirecting' as const };
+        } catch (redirectError) {
+          try { sessionStorage.removeItem(pendingGoogleRedirect); } catch {}
+          err = redirectError;
+        }
+      }
       const mapped = mapFirebaseAuthError(err);
       if (!mapped) return { status: 'cancelled' as const };
       return { status: 'error' as const, error: mapped };

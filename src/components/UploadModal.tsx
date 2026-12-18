@@ -61,7 +61,7 @@ import { sortSemestersDescending } from '../utils/semesterSort';
 import { sortDepartmentsAlphabetically } from '../utils/departmentSort';
 import { formatImageUrl } from '../utils/imageUrl';
 import {
-  uploadSingleImageToImgBBWithDetails,
+  uploadQuestionPage,
   deleteImagesFromImgBB,
   generateUniquePaperFileName,
   createFileFromDataUrl,
@@ -325,21 +325,23 @@ export default function UploadModal({ isOpen, onClose, currentUser, onUploadSucc
               status: 'uploading',
               isUploading: true,
               uploadError: undefined,
-              attemptText: undefined
+              attemptText: 'Preparing...'
             }
           : p
       )
     );
 
     try {
-      const result = await uploadSingleImageToImgBBWithDetails(fileToUpload, ({ attempt, maxAttempts }) => {
-        if (attempt > 1) {
-          setCapturedPages((prev) =>
-            prev.map((p) =>
-              p.id === pageId ? { ...p, attemptText: `Retrying (${attempt}/${maxAttempts})...` } : p
-            )
-          );
-        }
+      const result = await uploadQuestionPage(fileToUpload, ({ attempt, maxAttempts }) => {
+        const attemptText = attempt > 1 ? `Retrying (${attempt}/${maxAttempts})...` : 'Uploading...';
+        setCapturedPages(prev => prev.map(p => p.id === pageId ? { ...p, attemptText } : p));
+      }, prepared => {
+        let preview = '';
+        try { preview = URL.createObjectURL(prepared); } catch { /* A remote preview is available after upload. */ }
+        if (preview) previews.current.add(preview);
+        setCapturedPages(prev => prev.map(p => p.id === pageId
+          ? { ...p, file: prepared, dataUrl: preview || p.dataUrl }
+          : p));
       });
 
       setCapturedPages((prev) =>
@@ -449,22 +451,11 @@ export default function UploadModal({ isOpen, onClose, currentUser, onUploadSucc
     }
 
     // 1. Instantly create CapturedPage entries in exact original selection order with 'pending' status
-    const startIndex = capturedPages.length;
     const newPages: CapturedPage[] = deduplicatedFiles.map((rawFile, i) => {
-      const uniqueName = generateUniquePaperFileName(rawFile.name, startIndex + i + 1);
-      const file = new File([rawFile], uniqueName, { type: rawFile.type || 'image/jpeg' });
-
-      let localUrl = '';
-      try {
-        localUrl = URL.createObjectURL(file);
-      } catch {
-        localUrl = '';
-      }
-
       return {
         id: `page_${Date.now()}_${Math.random().toString(36).substring(2, 7)}_${i}`,
-        file,
-        dataUrl: localUrl,
+        file: rawFile,
+        dataUrl: '',
         originalName: rawFile.name,
         originalSize: rawFile.size,
         originalLastModified: rawFile.lastModified,
@@ -651,13 +642,6 @@ export default function UploadModal({ isOpen, onClose, currentUser, onUploadSucc
     }
 
     const uniqueName = generateUniquePaperFileName(rawFile.name, idx + 1);
-    const file = new File([rawFile], uniqueName, { type: rawFile.type || 'image/jpeg' });
-    let localUrl = '';
-    try {
-      localUrl = URL.createObjectURL(file);
-    } catch {
-      localUrl = '';
-    }
 
     const oldPage = capturedPages[idx];
     if (!oldPage) return;
@@ -674,9 +658,9 @@ export default function UploadModal({ isOpen, onClose, currentUser, onUploadSucc
         i === idx
           ? {
               ...p,
-              file,
+              file: rawFile,
               id: uniqueName,
-              dataUrl: localUrl,
+              dataUrl: '',
               originalName: rawFile.name,
               originalSize: rawFile.size,
               originalLastModified: rawFile.lastModified,
@@ -691,7 +675,7 @@ export default function UploadModal({ isOpen, onClose, currentUser, onUploadSucc
     );
 
     try {
-      await uploadPageItem(uniqueName, file);
+      await uploadPageItem(uniqueName, rawFile);
     } catch {
       // uploadPageItem updates status to 'failed' with error message
     }
@@ -1228,7 +1212,7 @@ export default function UploadModal({ isOpen, onClose, currentUser, onUploadSucc
                   <>
                     <Loader2 className="w-8 h-8 text-indigo-500 animate-spin" />
                     <p className="text-sm font-semibold text-slate-800 dark:text-slate-200">Uploading pages... {donePagesCount + failedPagesCount} of {capturedPages.length} processed</p>
-                    <p className="text-[11px] text-slate-400">Previews are ready below! Uploading in background...</p>
+                    <p className="text-[11px] text-slate-400">Previews appear as each page is prepared.</p>
                   </>
                 ) : (
                   <>

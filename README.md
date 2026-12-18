@@ -34,6 +34,8 @@ Example for four keys (replace the placeholders with your own values)
 IMGBB_KEYS=key1,key2,key3,key4
 ```
 
-The server combines `IMGBB_KEYS` and separate `IMGBB_KEY_1` through `IMGBB_KEY_4` variables, ignoring empty and duplicate values. It uses the original `IMGBB_KEY` only if no other keys are configured. Each server instance distributes uploads across its least busy keys and temporarily skips rejected or rate-limited keys. A browser tab processes up to four images at a time. Failed pages can be retried without uploading successful pages again.
+The server combines `IMGBB_KEYS` and separate `IMGBB_KEY_1` through `IMGBB_KEY_4` variables, ignoring empty and duplicate values. It uses the original `IMGBB_KEY` only if no other keys are configured. Each server instance distributes uploads across its least busy keys and temporarily skips rejected or rate-limited keys. The browser resizes one original at a time and uploads up to two pages concurrently on phones or four on desktop. Failed pages can be retried without uploading successful pages again.
+
+If the upload endpoint rejects a browser-encoded JPEG or remains unreachable after retries, signed-in users can save that page to the existing Firestore `paper_images` backup (680 KB maximum). The app waits for the write to succeed before marking the page ready.
 
 Run `npm test` for local upload tests with simulated ImgBB responses, `npm run lint` for TypeScript checks and `npm run build` for a production build.

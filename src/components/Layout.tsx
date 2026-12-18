@@ -63,6 +63,7 @@ export default function Layout({
   const [showUserDropdown, setShowUserDropdown] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [isLoggingIn, setIsLoggingIn] = useState(false);
+  const loginPending = useRef(false);
   const [copiedDomain, setCopiedDomain] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
   const [showInAppModal, setShowInAppModal] = useState(false);
@@ -132,6 +133,7 @@ export default function Layout({
 
   // Synchronous click handler: NO `await` before calling startGoogleSignIn()
   function handleLogin() {
+    if (loginPending.current) return;
     if (detectInAppBrowser()) {
       setShowInAppModal(true);
       setIsLoggingIn(false);
@@ -139,6 +141,7 @@ export default function Layout({
     }
 
     setAuthError(null);
+    loginPending.current = true;
     setIsLoggingIn(true);
 
     startGoogleSignIn()
@@ -154,9 +157,10 @@ export default function Layout({
         setIsLoggingIn(false);
       })
       .catch((err) => {
-        console.error('[Firebase Auth Error]', err?.code || 'unknown', err);
+        console.error('[Firebase Auth Error]', err?.code || 'unknown');
         setIsLoggingIn(false);
-      });
+      })
+      .finally(() => { loginPending.current = false; });
   }
 
   async function handleLogout() {

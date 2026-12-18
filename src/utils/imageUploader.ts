@@ -1,8 +1,9 @@
 import { formatImageUrl } from './imageUrl';
 
 export const MAX_RAW_IMAGE_SIZE_BYTES = 25 * 1024 * 1024; // 25MB raw file limit before compression
-export const UPLOAD_CONCURRENCY_LIMIT = 4;
-const UPLOAD_TIMEOUT_MS = 30000;
+export const UPLOAD_CONCURRENCY_LIMIT =
+  typeof navigator !== 'undefined' && /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) ? 2 : 4;
+const UPLOAD_TIMEOUT_MS = 60000;
 const RETRY_BACKOFF_DELAYS_MS = [1000, 2000, 4000]; // 1s, 2s, 4s exponential backoff
 
 const ALLOWED_IMAGE_MIME_TYPES = new Set([
@@ -118,96 +119,93 @@ export async function createFileFromDataUrl(dataUrl: string, fileName?: string):
   }
 }
 
-/**
- * Compresses an image File on the client using canvas (max width 1600px, JPEG quality ~0.8).
- * Returns a File/Blob ready for FormData upload (never huge base64 strings).
- */
-export async function optimizeImageFile(
-  file: File,
-  maxWidth = 1600,
-  quality = 0.8
-): Promise<File> {
-  const uniqueName = generateUniquePaperFileName(file.name);
-  const cleanJpgName = uniqueName.replace(/\.[^/.]+$/, '') + '.jpg';
-
-  if (file.type && !file.type.startsWith('image/') && !ALLOWED_IMAGE_EXTENSIONS_RE.test(file.name || '')) {
-    return file;
-  }
-
-  return new Promise((resolve) => {
-    let settled = false;
-    let objectUrl = '';
-    const fallback = () => {
-      if (!settled) {
-        settled = true;
-        clearTimeout(timer);
-        if (objectUrl) URL.revokeObjectURL(objectUrl);
-        resolve(new File([file], uniqueName, { type: file.type || 'image/jpeg' }));
-      }
+// Wrapping a picker File in another Blob can still depend on a temporary
+// Android content URI. Copy the bytes before building previews and requests.
+async function readImageBytes(file: File): Promise<ArrayBuffer> {
+  try {
+    const bytes = await file.arrayBuffer();
+    if (bytes.byteLength === file.size) return bytes;
+  } catch { /* Some Android photo providers only support FileReader. */ }
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    const fail = () => reject(new Error('Cannot read this photo. Download it to the device and select it again.'));
+    reader.onerror = reader.onabort = fail;
+    reader.onload = () => {
+      if (reader.result instanceof ArrayBuffer && reader.result.byteLength === file.size) resolve(reader.result);
+      else fail();
     };
-
-    const timer = setTimeout(fallback, 10000);
-
-    try {
-      objectUrl = URL.createObjectURL(file);
-    } catch {
-      clearTimeout(timer);
-      fallback();
-      return;
-    }
-
-    const img = new Image();
-
-    img.onload = () => {
-      if (settled) return;
-
-      let width = img.naturalWidth || img.width;
-      let height = img.naturalHeight || img.height;
-
-      if (!width || !height) {
-        fallback();
-        return;
-      }
-
-      const scale = Math.min(1, maxWidth / Math.max(width, height));
-      width = Math.max(1, Math.round(width * scale));
-      height = Math.max(1, Math.round(height * scale));
-
-      const canvas = document.createElement('canvas');
-      canvas.width = width;
-      canvas.height = height;
-
-      const ctx = canvas.getContext('2d');
-      if (!ctx) {
-        fallback();
-        return;
-      }
-
-      ctx.imageSmoothingEnabled = true;
-      ctx.imageSmoothingQuality = 'high';
-      ctx.drawImage(img, 0, 0, width, height);
-
-      canvas.toBlob(
-        (blob) => {
-          if (settled) return;
-          if (!blob) {
-            fallback();
-            return;
-          }
-          settled = true;
-          clearTimeout(timer);
-          URL.revokeObjectURL(objectUrl);
-          resolve(new File([blob], cleanJpgName, { type: 'image/jpeg' }));
-        },
-        'image/jpeg',
-        quality
-      );
-    };
-
-    img.onerror = fallback;
-
-    img.src = objectUrl;
+    reader.readAsArrayBuffer(file);
   });
+}
+
+const preparedFiles = new WeakSet<File>();
+const browserEncoded = new WeakSet<File>();
+// Decode one original at a time. Network transfers can still run concurrently.
+let preparing = Promise.resolve();
+
+export function optimizeImageFile(file: File, maxWidth = 1600, quality = 0.8): Promise<File> {
+  if (preparedFiles.has(file)) return Promise.resolve(file);
+  const task = preparing.then(async () => {
+    const bytes = await readImageBytes(file);
+    const name = generateUniquePaperFileName(file.name);
+    const source = new File([bytes], name, { type: file.type || 'image/jpeg' });
+    let jpeg: Blob | null = null;
+    try {
+      jpeg = await renderJpeg(source, maxWidth, quality);
+    } catch {
+      // Preserve a supported original if the device cannot decode it (e.g. HEIC).
+    }
+    if (!jpeg && source.size > 4 * 1024 * 1024) {
+      throw new Error('Could not resize this photo. Convert it to JPG or select an image under 4 MB.');
+    }
+    const prepared = jpeg
+      ? new File([jpeg], name.replace(/\.[^.]+$/, '.jpg'), { type: 'image/jpeg' })
+      : source;
+    if (jpeg?.type === 'image/jpeg') browserEncoded.add(prepared);
+    preparedFiles.add(prepared);
+    return prepared;
+  });
+  preparing = task.then(() => {}, () => {});
+  return task;
+}
+
+async function renderJpeg(file: File, maxWidth: number, quality: number): Promise<Blob | null> {
+  const img = new Image();
+  const canvas = document.createElement('canvas');
+  const url = URL.createObjectURL(file);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const work = async () => {
+      await new Promise<void>((resolve, reject) => {
+        img.onload = () => resolve();
+        img.onerror = () => reject(new Error('Unsupported photo'));
+        img.src = url;
+      });
+      const scale = Math.min(1, maxWidth / Math.max(img.naturalWidth, img.naturalHeight));
+      canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
+      canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return null;
+      ctx.fillStyle = '#fff';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      let blob: Blob | null = null;
+      for (const q of [quality, quality * 0.85, quality * 0.7, quality * 0.55]) {
+        blob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, 'image/jpeg', q));
+        if (blob?.size && blob.size <= 680 * 1024) break;
+      }
+      return blob?.size ? blob : null;
+    };
+    return await Promise.race([work(), new Promise<null>(resolve => {
+      timer = setTimeout(() => resolve(null), 20000);
+    })]);
+  } finally {
+    clearTimeout(timer);
+    img.onload = img.onerror = null;
+    img.removeAttribute('src');
+    URL.revokeObjectURL(url);
+    canvas.width = canvas.height = 0;
+  }
 }
 
 export interface ImgBBUploadResult {
@@ -224,7 +222,7 @@ class RetryableUploadError extends Error {
 }
 
 class FatalUploadError extends Error {
-  constructor(message: string) {
+  constructor(message: string, readonly status?: number) {
     super(message);
     this.name = 'FatalUploadError';
   }
@@ -279,8 +277,12 @@ async function postFileOnceToApi(
       typeof rawText === 'string' &&
       (rawText.trimStart().startsWith('<!') || rawText.trimStart().toLowerCase().startsWith('<html'));
 
+    const reason = typeof data?.error === 'string' ? data.error : data?.error?.message;
+    if (response.status === 413) {
+      throw new FatalUploadError(reason || 'This photo is too large. Select a smaller JPG.', 413);
+    }
     const errorMessage =
-      data?.error ||
+      reason ||
       (looksLikeHtml
         ? `Upload endpoint returned HTML instead of JSON (HTTP ${response.status}). Run the app with its upload API enabled.`
         : `Upload failed with status ${response.status}`);
@@ -288,7 +290,7 @@ async function postFileOnceToApi(
     // Only retry temporary server failures or rate limits.
     if (
       data?.retryable !== false &&
-      (response.status === 429 || (response.status >= 500 && response.status < 600))
+      (response.status === 408 || response.status === 429 || (response.status >= 500 && response.status < 600))
     ) {
       const retryAfterMs = Number(data?.retryAfterMs) || 0;
       if (retryAfterMs > 30000) {
@@ -297,13 +299,13 @@ async function postFileOnceToApi(
       throw new RetryableUploadError(errorMessage, retryAfterMs);
     }
 
-    throw new FatalUploadError(errorMessage);
+    throw new FatalUploadError(errorMessage, response.status);
   } catch (err: any) {
     if (err instanceof RetryableUploadError || err instanceof FatalUploadError) {
       throw err;
     }
     if (err?.name === 'AbortError') {
-      throw new RetryableUploadError('Upload timed out after 30 seconds');
+      throw new RetryableUploadError('Upload timed out after 60 seconds. Check your connection and retry.');
     }
     // Network errors (fetch rejection / offline / reset) are retryable
     throw new RetryableUploadError(err?.message || 'Network error during upload');
@@ -312,19 +314,46 @@ async function postFileOnceToApi(
   }
 }
 
-// Browse, camera and retry batches can overlap. Share the same four slots
+// Only question pages may use the existing paper_images backup. Never save
+// undecodable originals, credentials errors or oversized documents there.
+export async function uploadQuestionPage(
+  file: File,
+  onProgress?: (status: { attempt: number; maxAttempts: number }) => void,
+  onPrepared?: (prepared: File) => void
+): Promise<ImgBBUploadResult> {
+  let prepared: File | undefined;
+  try {
+    return await uploadSingleImageToImgBBWithDetails(file, onProgress, image => {
+      prepared = image;
+      onPrepared?.(image);
+    });
+  } catch (error) {
+    const eligible = error instanceof RetryableUploadError ||
+      (error instanceof FatalUploadError && [400, 413].includes(error.status ?? 0));
+    if (!eligible || !prepared || !browserEncoded.has(prepared) || prepared.size > 680 * 1024) throw error;
+    const { saveBackupPage } = await import('./saveBackupPage');
+    try {
+      return await saveBackupPage(prepared);
+    } catch {
+      throw new Error('Could not save this page to ImgBB or backup storage. Check your connection and retry.');
+    }
+  }
+}
+
+// Browse, camera and retry batches can overlap. Share the same slots
 // across batches so a new selection cannot start unlimited compression jobs.
 let available = UPLOAD_CONCURRENCY_LIMIT;
 const waiting: (() => void)[] = [];
 
 export async function uploadSingleImageToImgBBWithDetails(
   file: File,
-  onProgress?: (status: { attempt: number; maxAttempts: number }) => void
+  onProgress?: (status: { attempt: number; maxAttempts: number }) => void,
+  onPrepared?: (prepared: File) => void
 ): Promise<ImgBBUploadResult> {
   if (available > 0) available--;
   else await new Promise<void>(resolve => waiting.push(resolve));
   try {
-    return await uploadWithRetries(file, onProgress);
+    return await uploadWithRetries(file, onProgress, onPrepared);
   } finally {
     const next = waiting.shift();
     if (next) next();
@@ -334,7 +363,8 @@ export async function uploadSingleImageToImgBBWithDetails(
 
 async function uploadWithRetries(
   file: File,
-  onProgress?: (status: { attempt: number; maxAttempts: number }) => void
+  onProgress?: (status: { attempt: number; maxAttempts: number }) => void,
+  onPrepared?: (prepared: File) => void
 ): Promise<ImgBBUploadResult> {
   const validation = validateImageFile(file);
   if (!validation.valid) {
@@ -342,6 +372,7 @@ async function uploadWithRetries(
   }
 
   const compressedFile = await optimizeImageFile(file, 1600, 0.8);
+  onPrepared?.(compressedFile);
   const safeName = compressedFile.name
     .replace(/\.[^/.]+$/, '')
     .replace(/[^a-zA-Z0-9_-]/g, '_') || `uu_paper_${Date.now()}`;

@@ -30,9 +30,8 @@ import { sortSemestersDescending } from '../utils/semesterSort';
 import { sortDepartmentsAlphabetically } from '../utils/departmentSort';
 import { formatImageUrl, handleImageError } from '../utils/imageUrl';
 import {
-  uploadSingleImageToImgBBWithDetails,
+  uploadQuestionPage,
   deleteImagesFromImgBB,
-  generateUniquePaperFileName,
   validateImageFile,
   uploadedPageLinks,
   runWithConcurrency,
@@ -273,10 +272,8 @@ export default function EditQuestionModal({ isOpen, onClose, question, currentUs
       setUploadStatusText(`Uploading 0 of ${validFiles.length} pages...`);
       const results = await runWithConcurrency(
         validFiles,
-        async (rawFile, idx) => {
-          const uniqueName = generateUniquePaperFileName(rawFile.name, idx + 1);
-          const file = new File([rawFile], uniqueName, { type: rawFile.type || 'image/jpeg' });
-          const res = await uploadSingleImageToImgBBWithDetails(file);
+        async (rawFile) => {
+          const res = await uploadQuestionPage(rawFile);
           completed += 1;
           setUploadStatusText(`Uploaded ${completed} of ${validFiles.length} pages...`);
           return res;

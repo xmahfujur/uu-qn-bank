@@ -7,7 +7,8 @@ import { test } from 'node:test';
 import { configuredKeys, uploadImage } from '../lib/imgbb.js';
 import uploadHandler from '../api/upload.js';
 import {
-  runWithConcurrency, uploadedPageLinks, uploadSingleImageToImgBBWithDetails
+  optimizeImageFile, runWithConcurrency, uploadedPageLinks, uploadQuestionPage,
+  uploadSingleImageToImgBBWithDetails
 } from '../src/utils/imageUploader.js';
 
 const image = new Blob([new Uint8Array(readFileSync('public/uploads/test_paper_page.jpg'))], { type: 'image/jpeg' });
@@ -81,6 +82,41 @@ test('mixed storage and partial saves retain page and deletion-link order', () =
     imageUrls: ['/api/image/first.jpg', 'https://i.ibb.co/x/second.jpg'],
     deleteUrls: ['', 'second-link']
   });
+});
+
+test('picker reads are serialized and a prepared retry does not need the original file', async t => {
+  let active = 0;
+  let peak = 0;
+  const photos = [1, 2, 3].map(id => {
+    const file = new File([String(id)], 'photo.jpg', { type: 'image/jpeg' });
+    t.mock.method(file, 'arrayBuffer', async () => {
+      peak = Math.max(peak, ++active);
+      await delay(5);
+      active--;
+      return Uint8Array.of(id).buffer;
+    });
+    return file;
+  });
+  const prepared = await Promise.all(photos.map(photo => optimizeImageFile(photo)));
+  assert.equal(peak, 1);
+  assert.notEqual(prepared[0], photos[0]);
+  assert.equal(await optimizeImageFile(prepared[0]), prepared[0]);
+  assert.deepEqual(await Promise.all(prepared.map(file => file.bytes().then(b => b[0]))), [1, 2, 3]);
+});
+
+test('a large undecodable image never reaches the API or blocks the following page', async t => {
+  const upstream = t.mock.method(globalThis, 'fetch', async () => success());
+  const large = new File([new Uint8Array(5 * 1024 * 1024)], 'photo.jpg', { type: 'image/jpeg' });
+  const small = new File(['small'], 'small.jpg', { type: 'image/jpeg' });
+  const results = await Promise.allSettled([uploadQuestionPage(large), uploadQuestionPage(small)]);
+  assert.equal(results[0].status, 'rejected');
+  assert.equal(results[1].status, 'fulfilled');
+  assert.equal(upstream.mock.callCount(), 1);
+});
+
+test('an invalid original is not passed to backup storage after an HTTP 400', async t => {
+  t.mock.method(globalThis, 'fetch', async () => error(400, 'Invalid image'));
+  await assert.rejects(uploadQuestionPage(new File(['bad'], 'bad.jpg', { type: 'image/jpeg' })), /Invalid image/);
 });
 
 test('overlapping selections share four slots, preserve order and isolate failures', async t => {
