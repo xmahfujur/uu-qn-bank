@@ -16,19 +16,11 @@ import {
   ArrowDown,
   GripVertical
 } from 'lucide-react';
-import { 
-  collection, 
-  getDocs, 
-  doc,
-  updateDoc, 
-  query, 
-  where 
-} from 'firebase/firestore';
+import { doc, updateDoc } from 'firebase/firestore';
 import { db } from '../firebase/config';
-import { Department, Batch, Semester, ExamType, QuestionPaper, PaperShift, paperShift } from '../types';
+import { ExamType, QuestionPaper, PaperShift, paperShift } from '../types';
 import { PaperShiftField } from './PaperShiftControls';
-import { sortSemestersDescending } from '../utils/semesterSort';
-import { sortDepartmentsAlphabetically } from '../utils/departmentSort';
+import { usePaperOptions } from './AcademicCatalog';
 import { formatImageUrl, handleImageError } from '../utils/imageUrl';
 import {
   uploadQuestionPage,
@@ -49,14 +41,13 @@ interface EditQuestionModalProps {
 }
 
 export default function EditQuestionModal({ isOpen, onClose, question, currentUser, onSuccess }: EditQuestionModalProps) {
-  const [departments, setDepartments] = useState<Department[]>([]);
-  const [batches, setBatches] = useState<Batch[]>([]);
-  const [semesters, setSemesters] = useState<Semester[]>([]);
 
   // Form State
-  const [selectedDept, setSelectedDept] = useState('');
-  const [selectedBatch, setSelectedBatch] = useState('');
-  const [selectedSemester, setSelectedSemester] = useState('');
+  const [deptId, setSelectedDept] = useState('');
+  const [batchId, setSelectedBatch] = useState('');
+  const [semesterId, setSelectedSemester] = useState('');
+  const { departments, batches, semesters, selectedDept, selectedBatch, selectedSemester, validSelection } =
+    usePaperOptions(deptId, batchId, semesterId);
   const [examType, setExamType] = useState<ExamType>('Mid');
   const [shift, setShift] = useState<PaperShift>('Day');
   const [courseCode, setCourseCode] = useState('');
@@ -140,73 +131,6 @@ export default function EditQuestionModal({ isOpen, onClose, question, currentUs
       setPdfUrl(question.pdfUrl || '');
     }
   }, [question, isOpen]);
-
-  // Load Departments
-  useEffect(() => {
-    async function loadDepts() {
-      try {
-        const querySnapshot = await getDocs(collection(db, 'departments'));
-        const depts: Department[] = [];
-        querySnapshot.forEach((doc) => {
-          depts.push({ id: doc.id, ...doc.data() } as Department);
-        });
-        setDepartments(sortDepartmentsAlphabetically(depts));
-      } catch (err) {
-        console.error('Error loading departments:', err);
-      }
-    }
-    if (isOpen) {
-      loadDepts();
-    }
-  }, [isOpen]);
-
-  // Load Batches when Department changes
-  useEffect(() => {
-    async function loadBatches() {
-      if (!selectedDept) {
-        setBatches([]);
-        return;
-      }
-      try {
-        const q = query(collection(db, 'batches'), where('departmentId', '==', selectedDept));
-        const querySnapshot = await getDocs(q);
-        const bList: Batch[] = [];
-        querySnapshot.forEach((doc) => {
-          bList.push({ id: doc.id, ...doc.data() } as Batch);
-        });
-        setBatches(bList);
-      } catch (err) {
-        console.error('Error loading batches:', err);
-      }
-    }
-    if (isOpen && selectedDept) {
-      loadBatches();
-    }
-  }, [selectedDept, isOpen]);
-
-  // Load Semesters when Batch changes
-  useEffect(() => {
-    async function loadSemesters() {
-      if (!selectedBatch) {
-        setSemesters([]);
-        return;
-      }
-      try {
-        const q = query(collection(db, 'semesters'), where('batchId', '==', selectedBatch));
-        const querySnapshot = await getDocs(q);
-        const sList: Semester[] = [];
-        querySnapshot.forEach((doc) => {
-          sList.push({ id: doc.id, ...doc.data() } as Semester);
-        });
-        setSemesters(sortSemestersDescending(sList));
-      } catch (err) {
-        console.error('Error loading semesters:', err);
-      }
-    }
-    if (isOpen && selectedBatch) {
-      loadSemesters();
-    }
-  }, [selectedBatch, isOpen]);
 
   // Handle Drag Events
   const handleDrag = (e: React.DragEvent) => {
@@ -332,7 +256,7 @@ export default function EditQuestionModal({ isOpen, onClose, question, currentUs
     e.preventDefault();
     if (!question || isSubmitting || isUploadingFiles) return;
 
-    if (!selectedDept || !selectedBatch || !selectedSemester || !courseName.trim() || imageUrls.length === 0) {
+    if (!validSelection || !courseName.trim() || imageUrls.length === 0) {
       setNotification({ type: 'error', message: 'Please provide at least one valid question page image. If an old page shows expired, please delete it and add a new photo.' });
       return;
     }
@@ -480,7 +404,6 @@ export default function EditQuestionModal({ isOpen, onClose, question, currentUs
               >
                 <option value="">Select Batch</option>
                 {batches
-                  .filter((b) => b.departmentId === selectedDept)
                   .sort((a, b) => {
                     const numA = parseInt(a.name.replace(/\D/g, ''), 10) || 0;
                     const numB = parseInt(b.name.replace(/\D/g, ''), 10) || 0;

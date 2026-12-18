@@ -1,3 +1,4 @@
+import { AcademicCatalog } from './AcademicCatalog';
 import React, { useState, useEffect } from 'react';
 import { 
   GraduationCap, 
@@ -34,7 +35,9 @@ interface FacultyRankingProps {
 
 export default function FacultyRanking({ currentUser, departments, onTriggerAuth }: FacultyRankingProps) {
   const [loading, setLoading] = useState(true);
-  const [faculties, setFaculties] = useState<Faculty[]>([]);
+  const catalog = React.useContext(AcademicCatalog);
+  const [rawFaculties, setFaculties] = useState<Faculty[]>([]);
+  const faculties = React.useMemo(() => rawFaculties.map(row => ({ ...row, departmentId: catalog.departmentId(row.departmentId) })), [rawFaculties, catalog]);
   const [userRatings, setUserRatings] = useState<{ [facultyId: string]: number }>({});
   const [ratingLoading, setRatingLoading] = useState<{ [facultyId: string]: boolean }>({});
   const [notification, setNotification] = useState<{ type: 'success' | 'error'; message: string } | null>(null);

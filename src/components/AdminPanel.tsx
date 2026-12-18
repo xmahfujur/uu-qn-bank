@@ -54,11 +54,13 @@ import {
   updateDoc, 
   deleteDoc, 
   doc, 
-  onSnapshot 
+  onSnapshot,
+  runTransaction,
+  writeBatch
 } from 'firebase/firestore';
 import { db } from '../firebase/config';
 import {
-  Department, Batch, Semester, QuestionPaper, Report, UserProfile, Faculty, AuditLog, DailyVisitorStat,
+  Department, QuestionPaper, Report, UserProfile, Faculty, AuditLog, DailyVisitorStat,
   PAPER_SHIFTS, paperShift, PaperShift, ShiftFilter
 } from '../types';
 import EditQuestionModal from './EditQuestionModal';
@@ -69,8 +71,9 @@ import AuditLogsView from './AuditLogsView';
 import QuickPaperPreviewModal from './QuickPaperPreviewModal';
 import SitePopupAdminTab from './SitePopupAdminTab';
 import VisitorAnalyticsView from './VisitorAnalyticsView';
-import { compareSemesterNames, sortSemestersDescending } from '../utils/semesterSort';
-import { sortDepartmentsAlphabetically } from '../utils/departmentSort';
+import { compareSemesterNames } from '../utils/semesterSort';
+import { AcademicCatalog } from './AcademicCatalog';
+import { departmentConflict, normalized } from '../utils/academicCatalog';
 import { deleteQuestionWithImages } from '../utils/deleteQuestion';
 import { recordAuditLog } from '../utils/auditLogger';
 import { uploadSingleImageToImgBB } from '../utils/imageUploader';
@@ -138,13 +141,15 @@ export default function AdminPanel({ currentUser, onNavigateToQuestion }: AdminP
   const [verifyingPaperId, setVerifyingPaperId] = useState<string | null>(null);
 
   // Core Data Lists
-  const [departments, setDepartments] = useState<Department[]>([]);
-  const [batches, setBatches] = useState<Batch[]>([]);
-  const [semesters, setSemesters] = useState<Semester[]>([]);
-  const [questions, setQuestions] = useState<QuestionPaper[]>([]);
+  const catalog = React.useContext(AcademicCatalog);
+  const { departments, batches, semesters } = catalog;
+  const [creatingDepartment, setCreatingDepartment] = useState(false);
+  const [rawQuestions, setQuestions] = useState<QuestionPaper[]>([]);
+  const questions = useMemo(() => rawQuestions.map(catalog.resolvePaper), [rawQuestions, catalog]);
   const [users, setUsers] = useState<UserProfile[]>([]);
   const [reports, setReports] = useState<Report[]>([]);
-  const [faculties, setFaculties] = useState<Faculty[]>([]);
+  const [rawFaculties, setFaculties] = useState<Faculty[]>([]);
+  const faculties = useMemo(() => rawFaculties.map(f => ({ ...f, departmentId: catalog.departmentId(f.departmentId) })), [rawFaculties, catalog]);
   const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
   const [sitePopupEnabled, setSitePopupEnabled] = useState(false);
   const [visitorStats, setVisitorStats] = useState<DailyVisitorStat[]>([]);
@@ -227,56 +232,15 @@ export default function AdminPanel({ currentUser, onNavigateToQuestion }: AdminP
 
   // Real-time synchronization across all platform collections
   useEffect(() => {
-    let initialCount = 0;
-    const markLoaded = () => {
-      initialCount++;
-      if (initialCount >= 4) {
-        setInitialLoading(false);
-      }
-    };
-
-    // 1. Departments Listener
-    const unsubDepts = onSnapshot(collection(db, 'departments'), (snap) => {
-      const depts: Department[] = [];
-      snap.forEach(doc => depts.push({ id: doc.id, ...doc.data() } as Department));
-      setDepartments(sortDepartmentsAlphabetically(depts));
-      markLoaded();
-    }, (err) => {
-      console.error('Error in departments listener:', err);
-      markLoaded();
-    });
-
-    // 2. Batches Listener
-    const unsubBatches = onSnapshot(collection(db, 'batches'), (snap) => {
-      const bList: Batch[] = [];
-      snap.forEach(doc => bList.push({ id: doc.id, ...doc.data() } as Batch));
-      setBatches(bList);
-      markLoaded();
-    }, (err) => {
-      console.error('Error in batches listener:', err);
-      markLoaded();
-    });
-
-    // 3. Semesters Listener
-    const unsubSemesters = onSnapshot(collection(db, 'semesters'), (snap) => {
-      const sList: Semester[] = [];
-      snap.forEach(doc => sList.push({ id: doc.id, ...doc.data() } as Semester));
-      setSemesters(sortSemestersDescending(sList));
-      markLoaded();
-    }, (err) => {
-      console.error('Error in semesters listener:', err);
-      markLoaded();
-    });
-
-    // 4. Questions Listener
+    // The academic hierarchy is already subscribed in App.
     const unsubQuestions = onSnapshot(collection(db, 'questions'), (snap) => {
       const qList: QuestionPaper[] = [];
       snap.forEach(doc => qList.push({ id: doc.id, ...doc.data() } as QuestionPaper));
       setQuestions(qList);
-      markLoaded();
+      setInitialLoading(false);
     }, (err) => {
       console.error('Error in questions listener:', err);
-      markLoaded();
+      setInitialLoading(false);
     });
 
     // 5. Users Listener
@@ -335,9 +299,6 @@ export default function AdminPanel({ currentUser, onNavigateToQuestion }: AdminP
     );
 
     return () => {
-      unsubDepts();
-      unsubBatches();
-      unsubSemesters();
       unsubQuestions();
       unsubUsers();
       unsubReports();
@@ -372,27 +333,30 @@ export default function AdminPanel({ currentUser, onNavigateToQuestion }: AdminP
     }
     const name = newDeptName.trim();
     const code = newDeptCode.trim().toUpperCase();
-    const tempId = `temp_d_${Date.now()}`;
-    const newDept: Department = {
-      id: tempId,
-      name,
-      code,
-      createdAt: new Date().toISOString()
-    };
-
-    setDepartments(prev => sortDepartmentsAlphabetically([...prev.filter(d => d.id !== tempId), newDept]));
-    setNewDeptName('');
-    setNewDeptCode('');
-    showNotif('success', `Department "${name}" (${code}) created.`);
-
+    if (creatingDepartment) return;
+    if (departmentConflict(departments, name, code)) {
+      showNotif('error', 'A department with that name or code already exists.');
+      return;
+    }
+    setCreatingDepartment(true);
     try {
-      const docRef = await addDoc(collection(db, 'departments'), {
-        name,
-        code,
-        createdAt: newDept.createdAt
+      // Two admins creating the same code concurrently must claim the same document.
+      const key = 'dept_' + encodeURIComponent(normalized(code)).replaceAll('%', '_');
+      const docRef = await runTransaction(db, async tx => {
+        let ref = doc(db, 'departments', key);
+        let existing = await tx.get(ref);
+        // A department may have changed its code while retaining its original ID.
+        for (let i = 1; existing.exists(); i++) {
+          if (normalized(existing.get('code')) === normalized(code)) throw new Error('That department already exists.');
+          ref = doc(db, 'departments', key + '_' + i);
+          existing = await tx.get(ref);
+        }
+        tx.set(ref, { name, code, createdAt: new Date().toISOString() });
+        return ref;
       });
-
-      setDepartments(prev => prev.map(d => d.id === tempId ? { ...d, id: docRef.id } : d));
+      setNewDeptName('');
+      setNewDeptCode('');
+      showNotif('success', `Department "${name}" (${code}) created.`);
 
       recordAuditLog({
         category: 'Hierarchy',
@@ -407,8 +371,9 @@ export default function AdminPanel({ currentUser, onNavigateToQuestion }: AdminP
         metadata: { code }
       }).catch(console.warn);
     } catch (err: any) {
-      setDepartments(prev => prev.filter(d => d.id !== tempId));
       showNotif('error', err.message || 'Failed to create department');
+    } finally {
+      setCreatingDepartment(false);
     }
   }
 
@@ -432,18 +397,19 @@ export default function AdminPanel({ currentUser, onNavigateToQuestion }: AdminP
           return;
         }
 
+        if (departmentConflict(departments, newName, newCode, dept.id)) {
+          showNotif('error', 'A department with that name or code already exists.');
+          return;
+        }
         setConfirmDialog(null);
         const prevDept = dept;
-        setDepartments(prev => sortDepartmentsAlphabetically(
-          prev.map(d => d.id === dept.id ? { ...d, name: newName, code: newCode } : d)
-        ));
-        showNotif('success', `Department updated to "${newName}" (${newCode}).`);
-
         try {
-          await updateDoc(doc(db, 'departments', dept.id), {
-            name: newName,
-            code: newCode
-          });
+          const edits = writeBatch(db);
+          for (const id of catalog.departmentMembers(dept.id)) {
+            edits.update(doc(db, 'departments', id), { name: newName, code: newCode });
+          }
+          await edits.commit();
+          showNotif('success', `Department updated to "${newName}" (${newCode}).`);
 
           recordAuditLog({
             category: 'Hierarchy',
@@ -457,9 +423,6 @@ export default function AdminPanel({ currentUser, onNavigateToQuestion }: AdminP
             performedByRole: currentUser?.role || 'Admin'
           }).catch(console.warn);
         } catch (err: any) {
-          setDepartments(prev => sortDepartmentsAlphabetically(
-            prev.map(d => d.id === dept.id ? prevDept : d)
-          ));
           showNotif('error', err.message || 'Failed to update department');
         }
       }
@@ -468,18 +431,19 @@ export default function AdminPanel({ currentUser, onNavigateToQuestion }: AdminP
 
   async function handleDeleteDepartment(deptId: string) {
     const targetDept = departments.find(d => d.id === deptId);
+    const ids = catalog.departmentMembers(deptId);
     setConfirmDialog({
       isOpen: true,
       title: 'Delete Department',
-      message: `Delete department "${targetDept?.name || deptId}"? Batches and question papers belonging to this department will lose their parent link.`,
+      message: `Delete department "${targetDept?.name || deptId}"? Batches and question papers belonging to this department will lose their parent link.${ids.length > 1 ? ` This includes all ${ids.length} matching records.` : ''}`,
       confirmText: 'Delete Department',
       onConfirm: async () => {
         setConfirmDialog(null);
-        setDepartments(prev => prev.filter(d => d.id !== deptId));
-        showNotif('success', 'Department deleted.');
-
         try {
-          await deleteDoc(doc(db, 'departments', deptId));
+          const changes = writeBatch(db);
+          for (const id of ids) changes.delete(doc(db, 'departments', id));
+          await changes.commit();
+          showNotif('success', 'Department deleted.');
           recordAuditLog({
             category: 'Hierarchy',
             action: 'DELETE_DEPARTMENT',
@@ -492,7 +456,6 @@ export default function AdminPanel({ currentUser, onNavigateToQuestion }: AdminP
             performedByRole: currentUser?.role || 'Admin'
           }).catch(console.warn);
         } catch (err: any) {
-          if (targetDept) setDepartments(prev => sortDepartmentsAlphabetically([...prev, targetDept]));
           showNotif('error', err.message || 'Failed to delete department');
         }
       }
@@ -507,27 +470,17 @@ export default function AdminPanel({ currentUser, onNavigateToQuestion }: AdminP
     }
     const name = newBatchName.trim();
     const deptId = selectedDeptId;
-    const tempId = `temp_b_${Date.now()}`;
-    const newBatch: Batch = {
-      id: tempId,
-      departmentId: deptId,
-      name,
-      createdAt: new Date().toISOString()
-    };
-
-    setBatches(prev => [...prev.filter(b => b.id !== tempId), newBatch]);
-    setNewBatchName('');
-    showNotif('success', `Batch "${name}" created.`);
-
+    if (batches.some(b => b.departmentId === deptId && normalized(b.name) === normalized(name))) {
+      showNotif('error', 'That batch already exists in this department.');
+      return;
+    }
     const targetDept = departments.find(d => d.id === deptId);
     try {
       const docRef = await addDoc(collection(db, 'batches'), {
-        departmentId: deptId,
-        name,
-        createdAt: newBatch.createdAt
+        departmentId: deptId, name, createdAt: new Date().toISOString()
       });
-
-      setBatches(prev => prev.map(b => b.id === tempId ? { ...b, id: docRef.id } : b));
+      setNewBatchName('');
+      showNotif('success', `Batch "${name}" created.`);
 
       recordAuditLog({
         category: 'Hierarchy',
@@ -542,25 +495,25 @@ export default function AdminPanel({ currentUser, onNavigateToQuestion }: AdminP
         metadata: { departmentId: deptId, departmentName: targetDept?.name }
       }).catch(console.warn);
     } catch (err: any) {
-      setBatches(prev => prev.filter(b => b.id !== tempId));
       showNotif('error', err.message || 'Failed to create batch');
     }
   }
 
   async function handleDeleteBatch(batchId: string) {
     const targetBatch = batches.find(b => b.id === batchId);
+    const ids = catalog.batchMembers(batchId);
     setConfirmDialog({
       isOpen: true,
       title: 'Delete Batch',
-      message: `Delete batch "${targetBatch?.name || batchId}"? All assigned semesters under this batch will also lose parent association.`,
+      message: `Delete batch "${targetBatch?.name || batchId}"? All assigned semesters under this batch will also lose parent association.${ids.length > 1 ? ` This includes all ${ids.length} matching records.` : ''}`,
       confirmText: 'Delete Batch',
       onConfirm: async () => {
         setConfirmDialog(null);
-        setBatches(prev => prev.filter(b => b.id !== batchId));
-        showNotif('success', 'Batch deleted.');
-
         try {
-          await deleteDoc(doc(db, 'batches', batchId));
+          const changes = writeBatch(db);
+          for (const id of ids) changes.delete(doc(db, 'batches', id));
+          await changes.commit();
+          showNotif('success', 'Batch deleted.');
           recordAuditLog({
             category: 'Hierarchy',
             action: 'DELETE_BATCH',
@@ -573,7 +526,6 @@ export default function AdminPanel({ currentUser, onNavigateToQuestion }: AdminP
             performedByRole: currentUser?.role || 'Admin'
           }).catch(console.warn);
         } catch (err: any) {
-          if (targetBatch) setBatches(prev => [...prev, targetBatch]);
           showNotif('error', err.message || 'Failed to delete batch');
         }
       }
@@ -623,18 +575,6 @@ export default function AdminPanel({ currentUser, onNavigateToQuestion }: AdminP
     const toAssign = [...checkedSemesterNames];
     setIsAssigningSemesters(true);
 
-    const optimisticSems: Semester[] = toAssign.map((semName, i) => ({
-      id: `temp_sem_${Date.now()}_${i}`,
-      batchId: selectedBatchId,
-      name: semName.trim(),
-      createdAt: new Date().toISOString()
-    }));
-
-    setSemesters(prev => sortSemestersDescending([...prev, ...optimisticSems]));
-    setCheckedSemesterNames([]);
-    setCustomSemesterName('');
-    showNotif('success', `Assigned ${toAssign.length} semester(s) to ${targetBatch?.name || 'batch'}!`);
-
     try {
       let addedCount = 0;
       for (const semName of toAssign) {
@@ -650,6 +590,9 @@ export default function AdminPanel({ currentUser, onNavigateToQuestion }: AdminP
         }
       }
 
+      setCheckedSemesterNames([]);
+      setCustomSemesterName('');
+      showNotif('success', `Assigned ${addedCount} semester(s) to ${targetBatch?.name || 'batch'}.`);
       recordAuditLog({
         category: 'Hierarchy',
         action: 'ASSIGN_SEMESTERS',
@@ -663,7 +606,6 @@ export default function AdminPanel({ currentUser, onNavigateToQuestion }: AdminP
         metadata: { addedCount, semesters: toAssign }
       }).catch(console.warn);
     } catch (err: any) {
-      setSemesters(prev => prev.filter(s => !s.id.startsWith('temp_sem_')));
       showNotif('error', err.message || 'Failed to assign semesters');
     } finally {
       setIsAssigningSemesters(false);
@@ -672,18 +614,19 @@ export default function AdminPanel({ currentUser, onNavigateToQuestion }: AdminP
 
   async function handleDeleteSemester(semId: string) {
     const targetSem = semesters.find(s => s.id === semId);
+    const ids = catalog.semesterMembers(semId);
     setConfirmDialog({
       isOpen: true,
       title: 'Delete Semester',
-      message: `Delete semester folder "${targetSem?.name || semId}"?`,
+      message: `Delete semester folder "${targetSem?.name || semId}"?${ids.length > 1 ? ` This includes all ${ids.length} matching records.` : ''}`,
       confirmText: 'Delete Semester',
       onConfirm: async () => {
         setConfirmDialog(null);
-        setSemesters(prev => prev.filter(s => s.id !== semId));
-        showNotif('success', 'Semester deleted.');
-
         try {
-          await deleteDoc(doc(db, 'semesters', semId));
+          const changes = writeBatch(db);
+          for (const id of ids) changes.delete(doc(db, 'semesters', id));
+          await changes.commit();
+          showNotif('success', 'Semester deleted.');
           recordAuditLog({
             category: 'Hierarchy',
             action: 'DELETE_SEMESTER',
@@ -696,7 +639,6 @@ export default function AdminPanel({ currentUser, onNavigateToQuestion }: AdminP
             performedByRole: currentUser?.role || 'Admin'
           }).catch(console.warn);
         } catch (err: any) {
-          if (targetSem) setSemesters(prev => sortSemestersDescending([...prev, targetSem]));
           showNotif('error', err.message || 'Failed to delete semester');
         }
       }
@@ -2072,8 +2014,8 @@ export default function AdminPanel({ currentUser, onNavigateToQuestion }: AdminP
                       className="w-1/3 px-3 py-2 text-xs bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-slate-900 dark:text-white uppercase font-mono focus:outline-none focus:ring-1 focus:ring-indigo-500"
                     />
                     <button
-                      type="submit"
-                      className="flex-1 bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs py-2 rounded-xl flex items-center justify-center gap-1.5 transition-all shadow-xs cursor-pointer"
+                      type="submit" disabled={creatingDepartment}
+                      className="flex-1 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white font-bold text-xs py-2 rounded-xl flex items-center justify-center gap-1.5 transition-all shadow-xs cursor-pointer"
                     >
                       <Plus className="w-4 h-4" /> Add Dept
                     </button>

@@ -1,3 +1,4 @@
+import { AcademicCatalog } from './AcademicCatalog';
 import React, { useState, useEffect, useMemo } from 'react';
 import {
   ArrowLeft,
@@ -59,7 +60,9 @@ export default function PublicProfile({
   onNavigateToQuestion
 }: PublicProfileProps) {
   const [profile, setProfile] = useState<UserProfile | null>(null);
-  const [authoredPapers, setAuthoredPapers] = useState<QuestionPaper[]>([]);
+  const catalog = React.useContext(AcademicCatalog);
+  const [rawAuthoredPapers, setAuthoredPapers] = useState<QuestionPaper[]>([]);
+  const authoredPapers = React.useMemo(() => rawAuthoredPapers.map(catalog.resolvePaper), [rawAuthoredPapers, catalog]);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 

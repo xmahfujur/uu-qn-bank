@@ -58,6 +58,7 @@ import { Department, Batch, Semester, QuestionPaper, ExamType, AcademicEvent, pa
 import { PaperShiftButtons, PaperShiftFilter } from './PaperShiftControls';
 import { sortSemesterNamesDescending, sortSemestersDescending } from '../utils/semesterSort';
 import UserAvatar from './UserAvatar';
+import { AcademicCatalog } from './AcademicCatalog';
 
 interface DashboardProps {
   currentUser: any;
@@ -266,7 +267,9 @@ export default function Dashboard({
   };
 
   // Data Loading
-  const [allQuestions, setAllQuestions] = useState<QuestionPaper[]>([]);
+  const [rawQuestions, setAllQuestions] = useState<QuestionPaper[]>([]);
+  const catalog = React.useContext(AcademicCatalog);
+  const allQuestions = React.useMemo(() => rawQuestions.map(catalog.resolvePaper), [rawQuestions, catalog]);
   const [loadingQuestions, setLoadingQuestions] = useState(false);
   
   // Search & Filter state

@@ -1,9 +1,8 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { onAuthStateChanged } from 'firebase/auth';
 import {
   collection,
   getDocs,
-  addDoc,
   doc,
   updateDoc,
   onSnapshot,
@@ -19,8 +18,8 @@ import {
   AuthErrorInfo
 } from './firebase/config';
 import { Department, Batch, Semester, UserProfile } from './types';
-import { sortSemestersDescending } from './utils/semesterSort';
-import { sortDepartmentsAlphabetically } from './utils/departmentSort';
+import { academicCatalog } from './utils/academicCatalog';
+import { AcademicCatalog } from './components/AcademicCatalog';
 import { recordSiteVisit } from './utils/visitorAnalytics';
 import { googleAccountPhoto, resolveProfilePhoto } from './utils/profilePhoto';
 
@@ -63,9 +62,12 @@ export default function App() {
   } | null>(null);
 
   // Global Academic Data Lists
-  const [departments, setDepartments] = useState<Department[]>([]);
-  const [batches, setBatches] = useState<Batch[]>([]);
-  const [semesters, setSemesters] = useState<Semester[]>([]);
+  const [rawDepartments, setDepartments] = useState<Department[]>([]);
+  const [rawBatches, setBatches] = useState<Batch[]>([]);
+  const [rawSemesters, setSemesters] = useState<Semester[]>([]);
+  const catalog = useMemo(() => academicCatalog(rawDepartments, rawBatches, rawSemesters),
+    [rawDepartments, rawBatches, rawSemesters]);
+  const { departments, batches, semesters } = catalog;
   const [academicLoading, setAcademicLoading] = useState(true);
 
   // Floating Universal Upload Modal state
@@ -136,13 +138,13 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (!selectedQuestionId || uploadOpen) setLoadCatalog(true);
+    if (!selectedQuestionId || uploadOpen || currentUser) setLoadCatalog(true);
     if (!selectedQuestionId && !paperFromLocation()) {
       document.title = 'UU Question Bank | Uttara University Past Exam Papers';
       document.querySelector('link[rel="canonical"]')?.setAttribute('href', 'https://uuqnbank.vercel.app/');
       document.querySelector('meta[name="description"]')?.setAttribute('content', 'Find Uttara University midterm and final question papers by course, semester and shift. UU Question Bank is managed by the Machine Learning Club (UUMLC).');
     }
-  }, [selectedQuestionId, uploadOpen]);
+  }, [selectedQuestionId, uploadOpen, currentUser]);
 
   // --- 1. USER AUTH SEED, REDIRECT RESOLUTION & SINGLE-SOURCE-OF-TRUTH LISTENER ---
   useEffect(() => {
@@ -235,7 +237,7 @@ export default function App() {
     };
   }, []);
 
-  // --- 2. ACADEMIC DATA SEEDER & REAL-TIME LISTENERS ---
+  // --- 2. READ-ONLY ACADEMIC DATA LISTENERS ---
   useEffect(() => {
     if (!loadCatalog) return;
     let deptsInitial = false;
@@ -250,82 +252,11 @@ export default function App() {
 
     const unsubDepts = onSnapshot(
       collection(db, 'departments'),
-      async (snap) => {
-        const activeUser = auth.currentUser;
-        const isAdminUser =
-          activeUser?.email?.toLowerCase() === 'mr074770@gmail.com' ||
-          currentUser?.role === 'super_admin';
-
-        if (snap.empty && isAdminUser) {
-          console.log(
-            'Uttara University database is empty and Admin is connected. Auto-seeding default academic hierarchy...'
-          );
-          try {
-            const cseRef = await addDoc(collection(db, 'departments'), {
-              name: 'Computer Science and Engineering',
-              code: 'CSE',
-              createdAt: new Date().toISOString()
-            });
-            const eeeRef = await addDoc(collection(db, 'departments'), {
-              name: 'Electrical and Electronic Engineering',
-              code: 'EEE',
-              createdAt: new Date().toISOString()
-            });
-            const bbaRef = await addDoc(collection(db, 'departments'), {
-              name: 'Business Administration',
-              code: 'BBA',
-              createdAt: new Date().toISOString()
-            });
-
-            const b60Ref = await addDoc(collection(db, 'batches'), {
-              departmentId: cseRef.id,
-              name: 'Batch 60',
-              createdAt: new Date().toISOString()
-            });
-            await addDoc(collection(db, 'batches'), {
-              departmentId: cseRef.id,
-              name: 'Batch 61',
-              createdAt: new Date().toISOString()
-            });
-            const beeeRef = await addDoc(collection(db, 'batches'), {
-              departmentId: eeeRef.id,
-              name: 'Batch 48',
-              createdAt: new Date().toISOString()
-            });
-            const bbbaRef = await addDoc(collection(db, 'batches'), {
-              departmentId: bbaRef.id,
-              name: 'Batch 55',
-              createdAt: new Date().toISOString()
-            });
-
-            await addDoc(collection(db, 'semesters'), {
-              batchId: b60Ref.id,
-              name: 'Spring 2026',
-              createdAt: new Date().toISOString()
-            });
-            await addDoc(collection(db, 'semesters'), {
-              batchId: b60Ref.id,
-              name: 'Summer 2026',
-              createdAt: new Date().toISOString()
-            });
-            await addDoc(collection(db, 'semesters'), {
-              batchId: beeeRef.id,
-              name: 'Spring 2026',
-              createdAt: new Date().toISOString()
-            });
-            await addDoc(collection(db, 'semesters'), {
-              batchId: bbbaRef.id,
-              name: 'Spring 2026',
-              createdAt: new Date().toISOString()
-            });
-          } catch (seedErr) {
-            console.error('Seeding error:', seedErr);
-          }
-        }
-
+      (snap) => {
+        // An empty cached snapshot must never create starter departments.
         const dList: Department[] = [];
-        snap.forEach((docSnap) => dList.push({ id: docSnap.id, ...docSnap.data() } as Department));
-        setDepartments(sortDepartmentsAlphabetically(dList));
+        snap.forEach((docSnap) => dList.push({ ...docSnap.data(), id: docSnap.id } as Department));
+        setDepartments(dList);
         deptsInitial = true;
         checkAllLoaded();
       },
@@ -340,7 +271,7 @@ export default function App() {
       collection(db, 'batches'),
       (snap) => {
         const bList: Batch[] = [];
-        snap.forEach((docSnap) => bList.push({ id: docSnap.id, ...docSnap.data() } as Batch));
+        snap.forEach((docSnap) => bList.push({ ...docSnap.data(), id: docSnap.id } as Batch));
         setBatches(bList);
         batchesInitial = true;
         checkAllLoaded();
@@ -356,8 +287,8 @@ export default function App() {
       collection(db, 'semesters'),
       (snap) => {
         const sList: Semester[] = [];
-        snap.forEach((docSnap) => sList.push({ id: docSnap.id, ...docSnap.data() } as Semester));
-        setSemesters(sortSemestersDescending(sList));
+        snap.forEach((docSnap) => sList.push({ ...docSnap.data(), id: docSnap.id } as Semester));
+        setSemesters(sList);
         semestersInitial = true;
         checkAllLoaded();
       },
@@ -398,6 +329,7 @@ export default function App() {
   }
 
   return (
+    <AcademicCatalog.Provider value={catalog}>
     <InboxProvider key={JSON.stringify([currentUser?.uid, currentUser?.role])} user={currentUser}>
     <Layout
       currentUser={currentUser}
@@ -528,5 +460,6 @@ export default function App() {
       )}
     </Layout>
     </InboxProvider>
+    </AcademicCatalog.Provider>
   );
 }

@@ -56,10 +56,9 @@ import {
   getDoc 
 } from 'firebase/firestore';
 import { db } from '../firebase/config';
-import { Department, Batch, Semester, ExamType, PaperShift, paperShift } from '../types';
+import { ExamType, PaperShift, paperShift } from '../types';
 import { PaperShiftField } from './PaperShiftControls';
-import { sortSemestersDescending } from '../utils/semesterSort';
-import { sortDepartmentsAlphabetically } from '../utils/departmentSort';
+import { usePaperOptions } from './AcademicCatalog';
 import { formatImageUrl } from '../utils/imageUrl';
 import {
   uploadQuestionPage,
@@ -103,9 +102,6 @@ interface CapturedPage {
 }
 
 export default function UploadModal({ isOpen, onClose, currentUser, onUploadSuccess }: UploadModalProps) {
-  const [departments, setDepartments] = useState<Department[]>([]);
-  const [batches, setBatches] = useState<Batch[]>([]);
-  const [semesters, setSemesters] = useState<Semester[]>([]);
 
   // Helper to read draft from localStorage
   const getDraftValue = (key: string, defaultValue: any) => {
@@ -124,9 +120,11 @@ export default function UploadModal({ isOpen, onClose, currentUser, onUploadSucc
   };
 
   // Form State initialized from draft if present
-  const [selectedDept, setSelectedDept] = useState<string>(() => getDraftValue('selectedDept', ''));
-  const [selectedBatch, setSelectedBatch] = useState<string>(() => getDraftValue('selectedBatch', ''));
-  const [selectedSemester, setSelectedSemester] = useState<string>(() => getDraftValue('selectedSemester', ''));
+  const [deptId, setSelectedDept] = useState<string>(() => getDraftValue('selectedDept', ''));
+  const [batchId, setSelectedBatch] = useState<string>(() => getDraftValue('selectedBatch', ''));
+  const [semesterId, setSelectedSemester] = useState<string>(() => getDraftValue('selectedSemester', ''));
+  const { departments, batches, semesters, selectedDept, selectedBatch, selectedSemester, validSelection } =
+    usePaperOptions(deptId, batchId, semesterId);
   const [examType, setExamType] = useState<ExamType>(() => getDraftValue('examType', 'Mid'));
   const [shift, setShift] = useState<PaperShift>(() => paperShift(getDraftValue('shift', 'Day')));
   const [courseCode, setCourseCode] = useState<string>(() => getDraftValue('courseCode', ''));
@@ -687,49 +685,6 @@ export default function UploadModal({ isOpen, onClose, currentUser, onUploadSucc
     setIsCameraModalOpen(false);
   };
 
-  // Load Departments
-  useEffect(() => {
-    async function loadDepts() {
-      try {
-        const querySnapshot = await getDocs(collection(db, 'departments'));
-        const depts: Department[] = [];
-        querySnapshot.forEach((doc) => {
-          depts.push({ id: doc.id, ...doc.data() } as Department);
-        });
-        setDepartments(sortDepartmentsAlphabetically(depts));
-      } catch (err) {
-        console.error('Error loading departments:', err);
-      }
-    }
-    if (isOpen) {
-      loadDepts();
-    }
-  }, [isOpen]);
-
-  // Ignore stale reads if another department or batch was selected in the meantime.
-  useEffect(() => {
-    let canceled = false;
-    setBatches([]);
-    if (!selectedDept) return;
-    const q = query(collection(db, 'batches'), where('departmentId', '==', selectedDept));
-    getDocs(q).then(snapshot => {
-      if (!canceled) setBatches(snapshot.docs.map(d => ({ id: d.id, ...d.data() } as Batch)));
-    }).catch(err => console.error('Error loading batches:', err));
-    return () => { canceled = true; };
-  }, [selectedDept]);
-
-  useEffect(() => {
-    let canceled = false;
-    setSemesters([]);
-    if (!selectedBatch) return;
-    const q = query(collection(db, 'semesters'), where('batchId', '==', selectedBatch));
-    getDocs(q).then(snapshot => {
-      const list = snapshot.docs.map(d => ({ id: d.id, ...d.data() } as Semester));
-      if (!canceled) setSemesters(sortSemestersDescending(list));
-    }).catch(err => console.error('Error loading semesters:', err));
-    return () => { canceled = true; };
-  }, [selectedBatch]);
-
   // Handle AI Auto-Extract (Bonus AI feature)
   async function handleAIExtract() {
     const firstUrl = capturedPages[0]?.uploadedUrl?.trim();
@@ -808,7 +763,7 @@ export default function UploadModal({ isOpen, onClose, currentUser, onUploadSucc
       return;
     }
 
-    if (!selectedDept || !selectedBatch || !selectedSemester || !courseName.trim()) {
+    if (!validSelection || !courseName.trim()) {
       setNotification({
         type: 'error',
         message: 'Please select Department, Batch, Semester, and enter Course Name before submitting.'
@@ -1031,7 +986,6 @@ export default function UploadModal({ isOpen, onClose, currentUser, onUploadSucc
               >
                 <option value="">Select Batch</option>
                 {batches
-                  .filter((b) => b.departmentId === selectedDept)
                   .sort((a, b) => {
                     const numA = parseInt(a.name.replace(/\D/g, ''), 10) || 0;
                     const numB = parseInt(b.name.replace(/\D/g, ''), 10) || 0;

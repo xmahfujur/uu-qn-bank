@@ -1,3 +1,4 @@
+import { AcademicCatalog } from './AcademicCatalog';
 import React, { useState, useEffect } from 'react';
 import { 
   Calendar as CalendarIcon, 
@@ -46,7 +47,9 @@ export default function AcademicCalendar({
   onNavigateToDashboardWithFilter,
   onTriggerAuth
 }: AcademicCalendarProps) {
-  const [events, setEvents] = useState<AcademicEvent[]>([]);
+  const catalog = React.useContext(AcademicCatalog);
+  const [rawEvents, setEvents] = useState<AcademicEvent[]>([]);
+  const events = React.useMemo(() => rawEvents.map(row => ({ ...row, departmentId: row.departmentId && catalog.departmentId(row.departmentId) })), [rawEvents, catalog]);
   const [loading, setLoading] = useState(true);
   const [selectedDeptId, setSelectedDeptId] = useState<string>('all');
   const [selectedType, setSelectedType] = useState<string>('all');

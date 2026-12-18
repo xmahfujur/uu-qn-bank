@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { collection, getDocs } from 'firebase/firestore';
 import { db } from '../firebase/config';
+import { AcademicCatalog } from './AcademicCatalog';
 
 const HERO_PHRASES = [
   'Preserving Knowledge',
@@ -32,8 +33,8 @@ export default function Hero({ currentUser, onNavigateToDashboard, onTriggerAuth
   const [phraseIndex, setPhraseIndex] = useState(0);
 
   // Statistics States
+  const catalog = React.useContext(AcademicCatalog);
   const [stats, setStats] = useState({
-    departments: 0,
     questions: 0,
     users: 0,
     downloads: 0,
@@ -51,7 +52,6 @@ export default function Hero({ currentUser, onNavigateToDashboard, onTriggerAuth
   useEffect(() => {
     async function loadStats() {
       try {
-        const deptsSnap = await getDocs(collection(db, 'departments'));
         const questionsSnap = await getDocs(collection(db, 'questions'));
         const usersSnap = await getDocs(collection(db, 'users'));
         
@@ -67,7 +67,6 @@ export default function Hero({ currentUser, onNavigateToDashboard, onTriggerAuth
         });
 
         setStats({
-          departments: deptsSnap.size || 8,
           questions: qCount || 42,
           users: usersSnap.size || 150,
           downloads: dCount || 280,
@@ -77,7 +76,6 @@ export default function Hero({ currentUser, onNavigateToDashboard, onTriggerAuth
         console.error('Error loading hero stats:', err);
         // Fallback placeholders if DB is empty
         setStats({
-          departments: 8,
           questions: 42,
           users: 156,
           downloads: 284,
@@ -165,7 +163,7 @@ export default function Hero({ currentUser, onNavigateToDashboard, onTriggerAuth
         <div className="pt-8 max-w-5xl mx-auto">
           <div className="grid grid-cols-2 md:grid-cols-4 gap-6 p-6 sm:p-8 bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-900 rounded-3xl shadow-xl">
             {[
-              { label: 'Academic Departments', value: `${stats.departments}+`, desc: 'CSE, EEE, BBA...' },
+              { label: 'Academic Departments', value: catalog.departments.length.toString(), desc: 'CSE, EEE, BBA...' },
               { label: 'Preserved Papers', value: `${stats.questions}+`, desc: 'Verified semesters' },
               { label: 'Active Students', value: `${stats.users}+`, desc: 'Collaborative network' },
               { label: 'Direct Downloads', value: `${stats.downloads}+`, desc: 'High resolution' }
