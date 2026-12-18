@@ -34,6 +34,7 @@ import {
   deleteImagesFromImgBB,
   generateUniquePaperFileName,
   validateImageFile,
+  uploadedPageLinks,
   runWithConcurrency,
   UPLOAD_CONCURRENCY_LIMIT
 } from '../utils/imageUploader';
@@ -60,7 +61,8 @@ export default function EditQuestionModal({ isOpen, onClose, question, currentUs
   const [courseCode, setCourseCode] = useState('');
   const [courseName, setCourseName] = useState('');
   const [teacher, setTeacher] = useState('');
-  const [imageUrls, setImageUrls] = useState<string[]>(['']);
+  const [imageUrls, setImageUrls] = useState<string[]>([]);
+  const removedPages = useRef<{ url: string; deleteUrl?: string }[]>([]);
   const [deleteUrls, setDeleteUrls] = useState<string[]>([]);
   const [pdfUrl, setPdfUrl] = useState('');
 
@@ -124,8 +126,15 @@ export default function EditQuestionModal({ isOpen, onClose, question, currentUs
       setCourseCode(question.courseCode === 'N/A' ? '' : question.courseCode || '');
       setCourseName(question.courseName || '');
       setTeacher(question.teacher === 'Not Specified' ? '' : question.teacher || '');
-      setImageUrls(question.imageUrls && question.imageUrls.length > 0 ? question.imageUrls : [question.imageUrl || '']);
-      setDeleteUrls(question.deleteUrls && Array.isArray(question.deleteUrls) ? question.deleteUrls : []);
+      const urls = question.imageUrls?.length ? question.imageUrls : [question.imageUrl || ''];
+      // Legacy documents may have omitted deletion links in the middle.
+      const links = uploadedPageLinks(urls.map((uploadedUrl, index) => ({
+        uploadedUrl,
+        deleteUrl: question.deleteUrls?.length === urls.length ? question.deleteUrls[index] : undefined
+      })));
+      setImageUrls(links.imageUrls);
+      setDeleteUrls(links.deleteUrls);
+      removedPages.current = [];
       setPdfUrl(question.pdfUrl || '');
     }
   }, [question, isOpen]);
@@ -222,11 +231,13 @@ export default function EditQuestionModal({ isOpen, onClose, question, currentUs
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.files && e.target.files[0]) {
       uploadFilesToImgBB(e.target.files);
+      e.target.value = '';
     }
   };
 
-  // Upload files with concurrency limit 2 while preserving selection order
+  // Preserve selection order for simultaneous uploads.
   async function uploadFilesToImgBB(files: FileList) {
+    if (isSubmitting || isUploadingFiles) return;
     const fileArray = Array.from(files);
     if (fileArray.length === 0) return;
 
@@ -280,29 +291,22 @@ export default function EditQuestionModal({ isOpen, onClose, question, currentUs
       results.forEach((result, idx) => {
         if (result.status === 'fulfilled') {
           newUrls.push(result.value.url);
-          if (result.value.deleteUrl) {
-            newDeleteUrls.push(result.value.deleteUrl);
-          }
+          newDeleteUrls.push(result.value.deleteUrl || '');
         } else {
           failedNames.push(validFiles[idx]?.name || `Page ${idx + 1}`);
         }
       });
 
       if (newUrls.length > 0) {
-        setImageUrls((prev) => {
-          const cleaned = prev.filter((url) => url.trim() !== '');
-          return [...cleaned, ...newUrls];
-        });
-      }
-
-      if (newDeleteUrls.length > 0) {
+        setImageUrls((prev) => [...prev, ...newUrls]);
         setDeleteUrls((prev) => [...prev, ...newDeleteUrls]);
       }
 
       if (failedNames.length > 0 || validationErrors.length > 0) {
         const msgParts: string[] = [];
         if (failedNames.length > 0) {
-          msgParts.push(`Failed to upload: ${failedNames.join(', ')}.`);
+          const firstFailure = results.find(r => r.status === 'rejected');
+          msgParts.push(`Failed to upload: ${failedNames.join(', ')}. ${firstFailure?.reason?.message || ''}`);
         }
         if (validationErrors.length > 0) {
           msgParts.push(validationErrors[0]);
@@ -326,13 +330,9 @@ export default function EditQuestionModal({ isOpen, onClose, question, currentUs
   // Handle form submission
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (!question) return;
+    if (!question || isSubmitting || isUploadingFiles) return;
 
-    const filteredImageUrls = imageUrls
-      .map(url => formatImageUrl(url.trim()))
-      .filter(url => url && !url.startsWith('blob:'));
-
-    if (!selectedDept || !selectedBatch || !selectedSemester || !courseName || filteredImageUrls.length === 0) {
+    if (!selectedDept || !selectedBatch || !selectedSemester || !courseName.trim() || imageUrls.length === 0) {
       setNotification({ type: 'error', message: 'Please provide at least one valid question page image. If an old page shows expired, please delete it and add a new photo.' });
       return;
     }
@@ -345,9 +345,9 @@ export default function EditQuestionModal({ isOpen, onClose, question, currentUs
         courseCode: courseCode.trim() ? courseCode.trim().toUpperCase() : 'N/A',
         courseName: courseName.trim(),
         teacher: teacher.trim() || 'Not Specified',
-        imageUrl: filteredImageUrls[0],
-        imageUrls: filteredImageUrls,
-        deleteUrls: deleteUrls.filter(Boolean),
+        imageUrl: imageUrls[0],
+        imageUrls,
+        deleteUrls,
         pdfUrl: pdfUrl.trim() || null,
         departmentId: selectedDept,
         batchId: selectedBatch,
@@ -357,6 +357,13 @@ export default function EditQuestionModal({ isOpen, onClose, question, currentUs
 
       const docRef = doc(db, 'questions', question.id);
       await updateDoc(docRef, updatedData);
+      // A canceled or failed edit must leave published images intact.
+      for (const removed of removedPages.current) {
+        if (!imageUrls.includes(removed.url) && removed.deleteUrl && !deleteUrls.includes(removed.deleteUrl)) {
+          void deleteImagesFromImgBB([removed.deleteUrl], [removed.url]);
+        }
+      }
+      removedPages.current = [];
       
       if (currentUser) {
         await recordAuditLog({
@@ -370,7 +377,7 @@ export default function EditQuestionModal({ isOpen, onClose, question, currentUs
             courseCode: courseCode.trim(),
             courseName: courseName.trim(),
             examType,
-            imagesCount: filteredImageUrls.length
+            imagesCount: imageUrls.length
           }
         });
       }
@@ -408,6 +415,7 @@ export default function EditQuestionModal({ isOpen, onClose, question, currentUs
             </div>
           </div>
           <button 
+            disabled={isSubmitting || isUploadingFiles}
             onClick={onClose}
             className="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-900 transition-colors"
           >
@@ -416,7 +424,7 @@ export default function EditQuestionModal({ isOpen, onClose, question, currentUs
         </div>
 
         {/* Content Form */}
-        <form onSubmit={handleSubmit} className="flex-1 overflow-y-auto p-6 space-y-6">
+        <form inert={isSubmitting} onSubmit={handleSubmit} className="flex-1 overflow-y-auto p-6 space-y-6">
           {notification && (
             <div className={`p-4 rounded-xl flex items-start gap-3 border ${
               notification.type === 'success' 
@@ -706,14 +714,7 @@ export default function EditQuestionModal({ isOpen, onClose, question, currentUs
                           type="button"
                           onClick={(e) => {
                             e.stopPropagation();
-                            const removedDeleteUrl = deleteUrls[index];
-                            const removedImageUrl = imageUrls[index];
-                            if (removedDeleteUrl || removedImageUrl) {
-                              deleteImagesFromImgBB(
-                                removedDeleteUrl ? [removedDeleteUrl] : [],
-                                removedImageUrl ? [removedImageUrl] : []
-                              ).catch(() => null);
-                            }
+                            removedPages.current.push({ url: imageUrls[index], deleteUrl: deleteUrls[index] });
                             const next = [...imageUrls];
                             next.splice(index, 1);
                             setImageUrls(next);
@@ -724,7 +725,7 @@ export default function EditQuestionModal({ isOpen, onClose, question, currentUs
                             }
                           }}
                           className="p-1 text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 rounded-lg transition-colors cursor-pointer"
-                          title="Remove this page and delete from ImgBB"
+                          title="Remove this page when changes are saved"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
@@ -818,6 +819,7 @@ export default function EditQuestionModal({ isOpen, onClose, question, currentUs
         <div className="p-5 border-t border-slate-100 dark:border-slate-800 flex items-center justify-end gap-3 bg-slate-50/50 dark:bg-slate-900/20">
           <button
             type="button"
+            disabled={isSubmitting || isUploadingFiles}
             onClick={onClose}
             className="px-4 py-2 border border-slate-200 dark:border-slate-800 rounded-xl text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-900 text-sm font-medium transition-colors"
           >

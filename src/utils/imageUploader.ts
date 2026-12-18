@@ -1,7 +1,7 @@
 import { formatImageUrl } from './imageUrl';
 
 export const MAX_RAW_IMAGE_SIZE_BYTES = 25 * 1024 * 1024; // 25MB raw file limit before compression
-export const UPLOAD_CONCURRENCY_LIMIT = 2;
+export const UPLOAD_CONCURRENCY_LIMIT = 4;
 const UPLOAD_TIMEOUT_MS = 30000;
 const RETRY_BACKOFF_DELAYS_MS = [1000, 2000, 4000]; // 1s, 2s, 4s exponential backoff
 
@@ -217,7 +217,7 @@ export interface ImgBBUploadResult {
 }
 
 class RetryableUploadError extends Error {
-  constructor(message: string) {
+  constructor(message: string, readonly retryAfterMs = 0) {
     super(message);
     this.name = 'RetryableUploadError';
   }
@@ -290,7 +290,11 @@ async function postFileOnceToApi(
       data?.retryable !== false &&
       (response.status === 429 || (response.status >= 500 && response.status < 600))
     ) {
-      throw new RetryableUploadError(errorMessage);
+      const retryAfterMs = Number(data?.retryAfterMs) || 0;
+      if (retryAfterMs > 30000) {
+        throw new FatalUploadError(`ImgBB is busy. Retry in ${Math.ceil(retryAfterMs / 1000)} seconds.`);
+      }
+      throw new RetryableUploadError(errorMessage, retryAfterMs);
     }
 
     throw new FatalUploadError(errorMessage);
@@ -308,11 +312,27 @@ async function postFileOnceToApi(
   }
 }
 
-/**
- * Compresses image on client (max width 1600px, JPEG 0.8), sends as FormData to /api/upload
- * with a 30s AbortController timeout and exponential backoff retries (1s, 2s, 4s).
- */
+// Browse, camera and retry batches can overlap. Share the same four slots
+// across batches so a new selection cannot start unlimited compression jobs.
+let available = UPLOAD_CONCURRENCY_LIMIT;
+const waiting: (() => void)[] = [];
+
 export async function uploadSingleImageToImgBBWithDetails(
+  file: File,
+  onProgress?: (status: { attempt: number; maxAttempts: number }) => void
+): Promise<ImgBBUploadResult> {
+  if (available > 0) available--;
+  else await new Promise<void>(resolve => waiting.push(resolve));
+  try {
+    return await uploadWithRetries(file, onProgress);
+  } finally {
+    const next = waiting.shift();
+    if (next) next();
+    else available++;
+  }
+}
+
+async function uploadWithRetries(
   file: File,
   onProgress?: (status: { attempt: number; maxAttempts: number }) => void
 ): Promise<ImgBBUploadResult> {
@@ -339,7 +359,7 @@ export async function uploadSingleImageToImgBBWithDetails(
         throw lastError;
       }
       if (attempt <= RETRY_BACKOFF_DELAYS_MS.length) {
-        const waitMs = RETRY_BACKOFF_DELAYS_MS[attempt - 1];
+        const waitMs = Math.max(RETRY_BACKOFF_DELAYS_MS[attempt - 1], err.retryAfterMs || 0);
         await delay(waitMs);
       }
     }
@@ -349,7 +369,7 @@ export async function uploadSingleImageToImgBBWithDetails(
 }
 
 /**
- * Runs async upload workers with a strict concurrency limit (default 2)
+ * Runs async upload workers with a strict concurrency limit
  * while preserving the exact input item index order in results.
  */
 export async function runWithConcurrency<T, R>(
@@ -376,6 +396,20 @@ export async function runWithConcurrency<T, R>(
   const workerCount = Math.max(1, Math.min(concurrency, items.length));
   await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
   return results;
+}
+
+// Keep an empty deletion link for pages stored without one. Filtering the
+// arrays separately would associate later deletion links with the wrong page.
+export function uploadedPageLinks(pages: { uploadedUrl?: string; deleteUrl?: string }[]) {
+  const imageUrls: string[] = [];
+  const deleteUrls: string[] = [];
+  for (const page of pages) {
+    const url = page.uploadedUrl?.trim();
+    if (!url || url.startsWith('blob:') || url.startsWith('data:')) continue;
+    imageUrls.push(formatImageUrl(url));
+    deleteUrls.push(page.deleteUrl || '');
+  }
+  return { imageUrls, deleteUrls };
 }
 
 /**

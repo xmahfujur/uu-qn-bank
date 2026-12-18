@@ -15,7 +15,7 @@ View your app in AI Studio: https://ai.studio/apps/a907c779-9c34-4a40-a3e6-6cad1
 
 1. Install dependencies:
    `npm install`
-2. Set `IMGBB_KEY` in `.env.local` to your ImgBB API key for paper uploads. Set `GEMINI_API_KEY` there for Gemini features.
+2. Copy `.env.example` to `.env.local` and set `IMGBB_KEYS` to your comma-separated ImgBB keys. Set `GEMINI_API_KEY` there for Gemini features. Never put real keys in `.env.example` or use a `VITE_` prefix.
 3. Run the app:
    `npm run dev`
 
@@ -24,4 +24,16 @@ View your app in AI Studio: https://ai.studio/apps/a907c779-9c34-4a40-a3e6-6cad1
 
 Import the GitHub repository into the uuqnbank Vercel project. Use the directory containing this README as the Root Directory. Vercel builds the frontend into `dist` and serves the Node functions under `api/`.
 
-The server reads `IMGBB_KEY` from the Vercel project environment. Once configured for Production, it applies to subsequent production deployments and is shared by all paper uploads. Preview deployments use their own environment settings. Keep `.env.local` private.
+Set `IMGBB_KEYS` in the Vercel project environment for Production and any Preview environments you use. Restart the local server or redeploy after changing keys. Keep `.env.local` private.
+
+## Question uploads
+
+Example for four keys (replace the placeholders with your own values)
+
+```dotenv
+IMGBB_KEYS=key1,key2,key3,key4
+```
+
+The server combines `IMGBB_KEYS` and separate `IMGBB_KEY_1` through `IMGBB_KEY_4` variables, ignoring empty and duplicate values. It uses the original `IMGBB_KEY` only if no other keys are configured. Each server instance distributes uploads across its least busy keys and temporarily skips rejected or rate-limited keys. A browser tab processes up to four images at a time. Failed pages can be retried without uploading successful pages again.
+
+Run `npm test` for local upload tests with simulated ImgBB responses, `npm run lint` for TypeScript checks and `npm run build` for a production build.

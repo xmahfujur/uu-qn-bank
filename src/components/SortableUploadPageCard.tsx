@@ -153,7 +153,7 @@ export function SortablePreviewCard({
                 e.stopPropagation();
                 onAIExtract();
               }}
-              disabled={isAnalyzing || (!page.uploadedUrl && !page.dataUrl)}
+              disabled={isAnalyzing || !page.uploadedUrl}
               className="px-2 py-1 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 text-white text-[10px] font-bold rounded-lg flex items-center gap-1 shadow-sm transition-all cursor-pointer"
               title="Scan Page 1 with AI OCR to auto-fill course code and title"
             >

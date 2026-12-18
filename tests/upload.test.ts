@@ -1,0 +1,164 @@
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import { once } from 'node:events';
+import { readFileSync } from 'node:fs';
+import { setTimeout as delay } from 'node:timers/promises';
+import { test } from 'node:test';
+import { configuredKeys, uploadImage } from '../lib/imgbb.js';
+import uploadHandler from '../api/upload.js';
+import {
+  runWithConcurrency, uploadedPageLinks, uploadSingleImageToImgBBWithDetails
+} from '../src/utils/imageUploader.js';
+
+const image = new Blob([new Uint8Array(readFileSync('public/uploads/test_paper_page.jpg'))], { type: 'image/jpeg' });
+const success = (name = 'page') => Response.json({
+  success: true, data: { url: `https://i.ibb.co/example/${name}.jpg`, delete_url: 'https://ibb.co/example/delete' }
+});
+const error = (status: number, message: string) =>
+  Response.json({ error: { message } }, { status, headers: { 'Retry-After': '20' } });
+
+test('parses multi-key, numbered and legacy settings without duplicates', () => {
+  assert.deepEqual(configuredKeys({
+    IMGBB_KEYS: ' one, two, ,one\nthree ', IMGBB_KEY: 'old', IMGBB_KEY_4: 'four'
+  }), ['one', 'two', 'three', 'four']);
+  assert.deepEqual(configuredKeys({ IMGBB_KEY: ' legacy ' }), ['legacy']);
+  assert.deepEqual(configuredKeys({ IMGBB_KEYS: ' , ' }), []);
+});
+
+test('fails over on key errors, limits, network failures and temporary provider outages', async t => {
+  const used: string[] = [];
+  t.mock.method(globalThis, 'fetch', async (_url: string, init: RequestInit) => {
+    used.push(String((init.body as FormData).get('key')));
+    switch (used.length) {
+      case 1: return error(400, 'Invalid API v1 key.');
+      case 2: return error(429, 'Too many requests');
+      case 3: return error(502, 'Unavailable');
+      case 4: throw new TypeError('Network error');
+      default: return success();
+    }
+  });
+  const keys = ['a', 'b', 'c', 'd', 'e'];
+  const result = await uploadImage(keys, image, 'paper');
+  assert.equal(result.success, true);
+  assert.equal(new Set(used).size, keys.length);
+  for (let i = 0; i < 5; i++) await uploadImage(keys, image, 'next');
+  assert.ok(used.slice(5).every(key => key !== used[0] && key !== used[1]));
+});
+
+test('rate-limited keys cool down and do not expose provider messages', async t => {
+  const upstream = t.mock.method(globalThis, 'fetch', async () => error(429, 'secret-one'));
+  for (let i = 0; i < 2; i++) {
+    const result = await uploadImage(['secret-one', 'secret-two'], image, 'image');
+    assert.equal(result.success, false);
+    if (result.success === false) {
+      assert.equal(result.status, 429);
+      assert.ok(result.retryAfterMs! > 0 && result.retryAfterMs! <= 20000);
+      assert.doesNotMatch(JSON.stringify(result), /secret/);
+    }
+  }
+  assert.equal(upstream.mock.callCount(), 2);
+});
+
+test('invalid images stop immediately, invalid credentials stop after the last key', async t => {
+  const upstream = t.mock.method(globalThis, 'fetch', async () => error(400, 'Bad image'));
+  const keys = ['first', 'second'];
+  const result = await uploadImage(keys, image, 'bad');
+  assert.ok(result.success === false && !result.retryable && result.status === 400);
+  assert.equal(upstream.mock.callCount(), 1);
+  upstream.mock.mockImplementation(async () => error(401, 'Unauthorized'));
+  const rejected = await uploadImage(keys, image, 'bad');
+  assert.ok(rejected.success === false && !rejected.retryable && rejected.status === 503);
+  assert.equal(upstream.mock.callCount(), 3);
+});
+
+test('mixed storage and partial saves retain page and deletion-link order', () => {
+  assert.deepEqual(uploadedPageLinks([
+    { uploadedUrl: '/api/image/first.jpg' },
+    { uploadedUrl: 'blob:preview', deleteUrl: 'discard' },
+    {},
+    { uploadedUrl: 'https://i.ibb.co/x/second.jpg', deleteUrl: 'second-link' }
+  ]), {
+    imageUrls: ['/api/image/first.jpg', 'https://i.ibb.co/x/second.jpg'],
+    deleteUrls: ['', 'second-link']
+  });
+});
+
+test('overlapping selections share four slots, preserve order and isolate failures', async t => {
+  // Exercise the original-file fallback without needing a browser canvas.
+  t.mock.method(URL, 'createObjectURL', () => { throw new Error('No canvas'); });
+  let active = 0;
+  let peak = 0;
+  t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+    assert.equal(url, '/api/upload');
+    const id = Number(await ((init.body as FormData).get('image') as File).text());
+    peak = Math.max(peak, ++active);
+    await delay(12 - id);
+    active--;
+    return id === 3 ? error(400, 'Invalid') : success(String(id));
+  });
+  const worker = (id: number) => uploadSingleImageToImgBBWithDetails(
+    new File([String(id)], 'page.jpg', { type: 'image/jpeg' })
+  );
+  const batches = await Promise.all([
+    runWithConcurrency([0, 1, 2, 3, 4], worker), runWithConcurrency([5, 6, 7, 8], worker)
+  ]);
+  assert.equal(peak, 4);
+  batches.flat().forEach((item, id) => {
+    if (id === 3) assert.equal(item.status, 'rejected');
+    else {
+      assert.equal(item.status, 'fulfilled');
+      assert.equal(item.value.url, `https://i.ibb.co/example/${id}.jpg`);
+    }
+  });
+});
+
+test('real multipart POSTs through both Express and the standalone function distribute evenly', async t => {
+  process.env.VERCEL = '1'; // import Express without starting the dev server
+  const { app } = await import('../server.js');
+  for (const name of Object.keys(process.env)) {
+    if (name.startsWith('IMGBB_')) delete process.env[name];
+  }
+  const localFetch = globalThis.fetch;
+  const used: string[] = [];
+  t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+    assert.equal(url, 'https://api.imgbb.com/1/upload');
+    const form = init.body as FormData;
+    assert.equal((form.get('image') as File).size, image.size);
+    used.push(String(form.get('key')));
+    await delay(20);
+    return success(String(form.get('name')));
+  });
+  for (const handler of [app, uploadHandler]) {
+    const server = createServer(handler);
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    try {
+      const address = server.address();
+      assert.ok(address && typeof address !== 'string');
+      const url = `http://127.0.0.1:${address.port}/api/upload`;
+      delete process.env.IMGBB_KEYS;
+      const missing = await localFetch(url, { method: 'POST' });
+      assert.equal(missing.status, 503);
+      assert.equal((await missing.json()).retryable, false);
+      process.env.IMGBB_KEYS = 'alpha,beta,gamma,delta';
+      const empty = await localFetch(url, { method: 'POST', body: new FormData() });
+      assert.equal(empty.status, 400);
+      used.length = 0;
+      await Promise.all(Array.from({ length: 4 }, async (_, i) => {
+        const form = new FormData();
+        form.append('image', image, 'scan.jpg');
+        form.append('name', 'page ' + i);
+        const response = await localFetch(url, { method: 'POST', body: form });
+        assert.equal(response.status, 200);
+        const result = await response.json();
+        assert.equal(result.data.url, `https://i.ibb.co/example/page_${i}.jpg`);
+        assert.equal(result.data.deleteUrl, 'https://ibb.co/example/delete');
+        assert.doesNotMatch(JSON.stringify(result), /alpha|beta|gamma|delta/);
+      }));
+      assert.equal(new Set(used).size, 4);
+    } finally {
+      server.close();
+      server.closeAllConnections();
+    }
+  }
+});

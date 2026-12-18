@@ -2,11 +2,12 @@ import express from 'express';
 import http from 'http';
 import path from 'path';
 import fs from 'fs';
-import multer from 'multer';
+import uploadHandler from './api/upload.js';
+import { configuredKeys } from './lib/imgbb.js';
 import { GoogleGenAI } from '@google/genai';
 import dotenv from 'dotenv';
 import { initializeApp, getApps } from 'firebase/app';
-import { getFirestore, doc, setDoc, getDoc } from 'firebase/firestore';
+import { getFirestore, doc, getDoc } from 'firebase/firestore';
 import firebaseConfig from './firebase-applet-config.json';
 
 dotenv.config({ path: ['.env.local', '.env'] });
@@ -30,12 +31,6 @@ try {
 } catch {
   // Ignore on read-only serverless filesystems (e.g., Vercel)
 }
-
-// Configure Multer in-memory storage for proxying multipart uploads to ImgBB
-const upload = multer({
-  storage: multer.memoryStorage(),
-  limits: { fileSize: 15 * 1024 * 1024 } // 15MB maximum after client compression
-});
 
 // Serve uploaded question papers with disk + Firestore fallback
 app.get('/uploads/:name', async (req, res, next) => {
@@ -234,192 +229,8 @@ app.post('/api/ai/summarize-pattern', async (req, res) => {
   }
 });
 
-// Helper: Persist compressed paper image to Firestore paper_images (+ disk cache) when ImgBB blocks server IP
-async function saveFallbackPaperImage(
-  buffer: Buffer,
-  mimeType: string,
-  safeName: string
-): Promise<{ url: string; id: string }> {
-  const normalizedBase = safeName.startsWith('uu_paper_')
-    ? safeName
-    : `uu_paper_${Date.now()}_${safeName}`;
-  const fileName = `${normalizedBase.substring(0, 80)}.jpg`;
-
-  try {
-    if (fs.existsSync(uploadsDir)) {
-      fs.writeFileSync(path.join(uploadsDir, fileName), buffer);
-    }
-  } catch {
-    // Ignore disk write failure on read-only filesystems
-  }
-
-  // Firestore document limit is 1 MB (~700 KB raw binary -> ~933 KB base64 dataUrl)
-  if (buffer.length > 680 * 1024) {
-    throw new Error('Image exceeds fallback storage limit (680 KB after compression).');
-  }
-
-  const dataUrl = `data:${mimeType};base64,${buffer.toString('base64')}`;
-  await setDoc(doc(serverDb, 'paper_images', fileName), {
-    dataUrl,
-    contentType: mimeType,
-    createdAt: new Date().toISOString()
-  });
-
-  const url = `/api/image/${fileName}`;
-  return { url, id: fileName };
-}
-
-// 3. API: Server-side ImgBB Upload Proxy (/api/upload)
-// Receives multipart FormData image and forwards to ImgBB using process.env.IMGBB_KEY,
-// with automatic fallback to Firestore paper_images if ImgBB blocks cloud datacenter IPs (code 103/403).
-app.post('/api/upload', (req, res, next) => {
-  upload.single('image')(req, res, (err: any) => {
-    if (err) {
-      const status = err?.code === 'LIMIT_FILE_SIZE' ? 413 : 400;
-      return res.status(status).json({
-        success: false,
-        error: err?.code === 'LIMIT_FILE_SIZE'
-          ? 'Compressed image exceeds 15MB server limit.'
-          : err?.message || 'Invalid multipart image upload.'
-      });
-    }
-    next();
-  });
-}, async (req, res) => {
-  const file = req.file;
-  if (!file || !file.buffer || file.buffer.length === 0) {
-    return res.status(400).json({
-      success: false,
-      error: 'No image file provided in "image" field.'
-    });
-  }
-
-  const mimeType = file.mimetype || 'image/jpeg';
-  if (!mimeType.startsWith('image/')) {
-    return res.status(400).json({
-      success: false,
-      error: `Invalid file type (${mimeType}). Only image uploads are allowed.`
-    });
-  }
-
-  const requestedName =
-    typeof req.body?.name === 'string' && req.body.name.trim()
-      ? req.body.name.trim()
-      : file.originalname || `uu_paper_${Date.now()}`;
-
-  const safeName =
-    requestedName
-      .replace(/\.[^/.]+$/, '')
-      .replace(/[^a-zA-Z0-9_-]/g, '_')
-      .substring(0, 64) || `uu_paper_${Date.now()}`;
-
-  const apiKey = process.env.IMGBB_KEY?.trim();
-
-  if (apiKey) {
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 25000);
-
-    try {
-      const formData = new FormData();
-      formData.append('key', apiKey);
-      formData.append('name', safeName);
-      const blob = new Blob([new Uint8Array(file.buffer)], { type: mimeType });
-      formData.append('image', blob, `${safeName}.jpg`);
-
-      const imgbbResponse = await fetch('https://api.imgbb.com/1/upload', {
-        method: 'POST',
-        signal: controller.signal,
-        headers: {
-          Accept: 'application/json',
-          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36'
-        },
-        body: formData
-      });
-
-      const rawText = await imgbbResponse.text();
-      let parsed: any = null;
-      try {
-        parsed = JSON.parse(rawText);
-      } catch {
-        parsed = null;
-      }
-
-      if (imgbbResponse.ok && parsed?.success && parsed?.data?.url) {
-        return res.json({
-          success: true,
-          url: parsed.data.url,
-          data: {
-            url: parsed.data.url,
-            display_url: parsed.data.display_url || parsed.data.url,
-            deleteUrl: parsed.data.delete_url,
-            id: parsed.data.id
-          }
-        });
-      }
-
-      const upstreamStatus = imgbbResponse.status;
-      const errCode = parsed?.error?.code;
-      const errMsg: string = parsed?.error?.message || `ImgBB upload failed (HTTP ${upstreamStatus || 502}).`;
-      const isIpOrWafBlock =
-        upstreamStatus === 403 ||
-        errCode === 103 ||
-        /forbidden/i.test(errMsg);
-
-      if (!isIpOrWafBlock) {
-        const responseStatus =
-          upstreamStatus === 429 || (upstreamStatus >= 500 && upstreamStatus < 600)
-            ? upstreamStatus
-            : upstreamStatus >= 400 && upstreamStatus < 500
-            ? 400
-            : 502;
-
-        return res.status(responseStatus).json({
-          success: false,
-          error: errMsg
-        });
-      }
-
-      console.warn(`[/api/upload] ImgBB blocked server request (${errMsg}); using Firestore fallback.`);
-    } catch (err: any) {
-      const isTimeout = err?.name === 'AbortError';
-      console.warn('[/api/upload] ImgBB proxy error, trying fallback:', err?.message || err);
-      if (isTimeout) {
-        return res.status(504).json({
-          success: false,
-          error: 'ImgBB upload timed out. Please retry.'
-        });
-      }
-    } finally {
-      clearTimeout(timeoutId);
-    }
-  } else {
-    return res.status(503).json({
-      success: false,
-      retryable: false,
-      error: 'Set IMGBB_KEY on the server and restart or redeploy to enable paper uploads.'
-    });
-  }
-
-  try {
-    const saved = await saveFallbackPaperImage(file.buffer, mimeType, safeName);
-    return res.json({
-      success: true,
-      url: saved.url,
-      data: {
-        url: saved.url,
-        display_url: saved.url,
-        id: saved.id,
-        storage: 'firestore-fallback'
-      }
-    });
-  } catch (fallbackErr: any) {
-    console.error('[/api/upload] Fallback storage failed:', fallbackErr?.message || fallbackErr);
-    return res.status(502).json({
-      success: false,
-      error: fallbackErr?.message || 'Image upload failed on both ImgBB and fallback storage.'
-    });
-  }
-});
+// Keep the Express and Vercel upload paths identical.
+app.post('/api/upload', uploadHandler);
 
 // 4. API: Retrieve Paper Image with Firestore Fallback Cache
 app.get('/api/image/:name', async (req, res) => {
@@ -462,7 +273,7 @@ app.get('/api/image/:name', async (req, res) => {
 app.post('/api/imgbb/delete', async (req, res) => {
   try {
     const { deleteUrls = [], imageUrls = [] } = req.body;
-    const apiKey = process.env.IMGBB_KEY || '';
+    const apiKey = configuredKeys()[0] || '';
     const allDeleteUrls: string[] = Array.isArray(deleteUrls) ? deleteUrls.filter(Boolean) : [];
     const allImageUrls: string[] = Array.isArray(imageUrls) ? imageUrls.filter(Boolean) : [];
 

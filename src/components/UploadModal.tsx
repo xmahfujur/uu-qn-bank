@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import {
   DndContext,
   DragOverlay,
@@ -18,8 +18,6 @@ import {
   sortableKeyboardCoordinates,
   verticalListSortingStrategy
 } from '@dnd-kit/sortable';
-import Cropper from 'react-easy-crop';
-import { getCroppedImg } from '../utils/cropImage';
 import { 
   X, 
   Upload, 
@@ -68,8 +66,8 @@ import {
   generateUniquePaperFileName,
   createFileFromDataUrl,
   validateImageFile,
-  runWithConcurrency,
-  UPLOAD_CONCURRENCY_LIMIT
+  uploadedPageLinks,
+  runWithConcurrency
 } from '../utils/imageUploader';
 import FreeCropEditor from './FreeCropEditor';
 import {
@@ -132,64 +130,17 @@ export default function UploadModal({ isOpen, onClose, currentUser, onUploadSucc
   const [courseCode, setCourseCode] = useState<string>(() => getDraftValue('courseCode', ''));
   const [courseName, setCourseName] = useState<string>(() => getDraftValue('courseName', ''));
   const [teacher, setTeacher] = useState<string>(() => getDraftValue('teacher', ''));
-  const [imageUrls, setImageUrls] = useState<string[]>(() => {
-    const raw = getDraftValue('imageUrls', []);
-    return Array.isArray(raw) ? raw.filter((u: string) => typeof u === 'string' && u.trim() !== '') : [];
-  });
-  const [deleteUrls, setDeleteUrls] = useState<string[]>(() => {
-    const raw = getDraftValue('deleteUrls', []);
-    return Array.isArray(raw) ? raw.filter((u: string) => typeof u === 'string' && u.trim() !== '') : [];
-  });
   const [pdfUrl, setPdfUrl] = useState<string>(() => getDraftValue('pdfUrl', ''));
 
   // File input ref for "Add Image Page" button
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  // Refs to track previous department/batch values to avoid destroying draft values during cascade loading
-  const prevDeptRef = React.useRef(selectedDept);
-  const prevBatchRef = React.useRef(selectedBatch);
-
-  // Save draft whenever any form state changes
-  useEffect(() => {
-    const draft = {
-      selectedDept,
-      selectedBatch,
-      selectedSemester,
-      examType,
-      courseCode,
-      courseName,
-      teacher,
-      imageUrls,
-      deleteUrls,
-      pdfUrl
-    };
-    try {
-      localStorage.setItem('uu_qn_bank_upload_draft', JSON.stringify(draft));
-    } catch (e) {
-      console.error('Error saving draft:', e);
-    }
-  }, [
-    selectedDept,
-    selectedBatch,
-    selectedSemester,
-    examType,
-    courseCode,
-    courseName,
-    teacher,
-    imageUrls,
-    deleteUrls,
-    pdfUrl
-  ]);
-
-  // Determine if a non-empty draft is active
-  const hasDraft = 
-    selectedDept !== '' || 
-    selectedBatch !== '' || 
-    selectedSemester !== '' || 
-    courseCode !== '' || 
-    courseName !== '' || 
-    teacher !== '' || 
-    imageUrls.length > 0;
+  function selectDepartment(id: string) {
+    if (id === selectedDept) return;
+    setSelectedDept(id);
+    setSelectedBatch('');
+    setSelectedSemester('');
+  }
 
   // Status State
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -214,7 +165,6 @@ export default function UploadModal({ isOpen, onClose, currentUser, onUploadSucc
   ];
 
   // Upload Queue & Status Configuration
-  const [uploadStatusText, setUploadStatusText] = useState('');
   const [dragActive, setDragActive] = useState(false);
   const [showPartialConfirm, setShowPartialConfirm] = useState(false);
 
@@ -236,7 +186,7 @@ export default function UploadModal({ isOpen, onClose, currentUser, onUploadSucc
           originalName: `Draft Page ${idx + 1}`,
           status: 'done' as PageUploadStatus,
           uploadedUrl: formatImageUrl(url),
-          deleteUrl: rawDelete[idx] || undefined,
+          deleteUrl: rawDelete?.length === raw.length ? rawDelete[idx] || undefined : undefined,
           isUploading: false
         }));
     }
@@ -263,6 +213,19 @@ export default function UploadModal({ isOpen, onClose, currentUser, onUploadSucc
   const isUploadingFiles = capturedPages.some(
     (p) => p.status === 'pending' || p.status === 'uploading' || p.isUploading
   );
+  // Release local previews as soon as pages are replaced, removed or submitted.
+  const previews = useRef(new Set<string>());
+  useEffect(() => {
+    const current = new Set(capturedPages.map(p => p.dataUrl).filter(url => url.startsWith('blob:')));
+    for (const url of previews.current) {
+      if (!current.has(url)) URL.revokeObjectURL(url);
+    }
+    previews.current = current;
+  }, [capturedPages]);
+  useEffect(() => () => {
+    for (const url of previews.current) URL.revokeObjectURL(url);
+  }, []);
+
   const failedPagesCount = capturedPages.filter((p) => p.status === 'failed').length;
   const donePagesCount = capturedPages.filter((p) => p.status === 'done' && Boolean(p.uploadedUrl)).length;
 
@@ -277,94 +240,30 @@ export default function UploadModal({ isOpen, onClose, currentUser, onUploadSucc
     return () => window.removeEventListener('beforeunload', handleBeforeUnload);
   }, [isUploadingFiles, isSubmitting]);
 
-  // Sync imageUrls and deleteUrls automatically with capturedPages
+  const { imageUrls, deleteUrls } = useMemo(
+    () => uploadedPageLinks(capturedPages.filter(page => page.status === 'done')),
+    [capturedPages]
+  );
+
+  const hasDraft = Boolean(selectedDept || selectedBatch || selectedSemester || courseCode ||
+    courseName || teacher || imageUrls.length || pdfUrl || examType !== 'Mid');
+
   useEffect(() => {
-    const validUploaded = capturedPages
-      .map(p => p.uploadedUrl ? formatImageUrl(p.uploadedUrl.trim()) : '')
-      .filter(Boolean);
-    setImageUrls(validUploaded);
-
-    const validDeletes = capturedPages
-      .map(p => p.deleteUrl || '')
-      .filter(Boolean);
-    setDeleteUrls(validDeletes);
-  }, [capturedPages]);
-
-  // Image Cropping & Editing State (Free size & Preset aspect ratio boxes)
-  const [croppingPageIndex, setCroppingPageIndex] = useState<number | null>(null);
-  const [crop, setCrop] = useState({ x: 0, y: 0 });
-  const [zoom, setZoom] = useState(1);
-  const [rotation, setRotation] = useState(0);
-  const [aspect, setAspect] = useState<number | undefined>(undefined); // undefined = Free aspect ratio
-  const [croppedAreaPixels, setCroppedAreaPixels] = useState<{ x: number; y: number; width: number; height: number } | null>(null);
-  const [isApplyingCrop, setIsApplyingCrop] = useState(false);
-
-  const onCropComplete = useCallback((_croppedArea: any, pixels: any) => {
-    setCroppedAreaPixels(pixels);
-  }, []);
-
-  const handleStartCrop = (index: number) => {
-    setCroppingPageIndex(index);
-    setCrop({ x: 0, y: 0 });
-    setZoom(1);
-    setRotation(0);
-    setAspect(undefined); // default free crop
-  };
-
-  const handleApplyCrop = async () => {
-    if (croppingPageIndex === null || !croppedAreaPixels) return;
-    const targetPage = capturedPages[croppingPageIndex];
-    if (!targetPage) return;
-
-    setIsApplyingCrop(true);
     try {
-      const { file, dataUrl } = await getCroppedImg(
-        targetPage.dataUrl,
-        croppedAreaPixels,
-        rotation,
-        targetPage.file?.name || `cropped-page-${croppingPageIndex + 1}.jpg`
-      );
-
-      const targetId = targetPage.id;
-      setCroppingPageIndex(null);
-      setCroppedAreaPixels(null);
-
-      // Instantly update UI with cropped image
-      setCapturedPages(prev => prev.map(p => p.id === targetId ? {
-        ...p,
-        file,
-        dataUrl,
-        status: 'uploading',
-        isUploading: true,
-        uploadError: undefined
-      } : p));
-
-      // Re-upload cropped version via /api/upload
-      try {
-        const res = await uploadSingleImageToImgBBWithDetails(file);
-        setCapturedPages(prev => prev.map(p => p.id === targetId ? {
-          ...p,
-          uploadedUrl: res.url,
-          deleteUrl: res.deleteUrl,
-          status: 'done',
-          isUploading: false,
-          uploadError: undefined
-        } : p));
-      } catch (err: any) {
-        console.error('Failed to upload cropped image:', err);
-        setCapturedPages(prev => prev.map(p => p.id === targetId ? {
-          ...p,
-          status: 'failed',
-          isUploading: false,
-          uploadError: err?.message || 'Crop upload failed'
-        } : p));
+      if (!hasDraft) {
+        localStorage.removeItem('uu_qn_bank_upload_draft');
+        return;
       }
-    } catch (err) {
-      console.error('Error cropping image:', err);
-    } finally {
-      setIsApplyingCrop(false);
+      const draft = { selectedDept, selectedBatch, selectedSemester, examType,
+        courseCode, courseName, teacher, imageUrls, deleteUrls, pdfUrl };
+      localStorage.setItem('uu_qn_bank_upload_draft', JSON.stringify(draft));
+    } catch (e) {
+      console.error('Error saving draft:', e);
     }
-  };
+  }, [hasDraft, selectedDept, selectedBatch, selectedSemester, examType,
+    courseCode, courseName, teacher, imageUrls, deleteUrls, pdfUrl]);
+
+  const [croppingPageIndex, setCroppingPageIndex] = useState<number | null>(null);
 
   // Reorder page to target index (used by arrow controls)
   const handleReorderPage = (fromIndex: number, toIndex: number) => {
@@ -576,28 +475,10 @@ export default function UploadModal({ isOpen, onClose, currentUser, onUploadSucc
 
     setCapturedPages((prev) => [...prev, ...newPages]);
 
-    // 2. Upload with max 2 concurrent workers preserving original selection index order
-    let finishedCount = 0;
-    setUploadStatusText(`Uploading 0 of ${newPages.length} pages (max ${UPLOAD_CONCURRENCY_LIMIT} at a time)...`);
-
-    const results = await runWithConcurrency(
-      newPages,
-      async (page) => {
-        if (!page.file) {
-          throw new Error('Missing file reference');
-        }
-        try {
-          return await uploadPageItem(page.id, page.file);
-        } finally {
-          finishedCount += 1;
-          setUploadStatusText(`Processed ${finishedCount} of ${newPages.length} pages...`);
-        }
-      },
-      UPLOAD_CONCURRENCY_LIMIT
-    );
+    // Workers may finish out of order. Page IDs determine where results go.
+    const results = await runWithConcurrency(newPages, page => uploadPageItem(page.id, page.file!));
 
     const failures = results.filter((result): result is PromiseRejectedResult => result.status === 'rejected');
-    setUploadStatusText('');
 
     if (failures.length > 0) {
       const reason = failures[0].reason;
@@ -611,7 +492,7 @@ export default function UploadModal({ isOpen, onClose, currentUser, onUploadSucc
   // Retry upload for a single failed page
   const handleRetryUpload = async (pageId: string) => {
     const page = capturedPages.find((p) => p.id === pageId);
-    if (!page) return;
+    if (page?.status !== 'failed') return;
 
     let targetFile = page.file;
     if (!targetFile && page.dataUrl) {
@@ -644,7 +525,7 @@ export default function UploadModal({ isOpen, onClose, currentUser, onUploadSucc
     }
   };
 
-  // Retry ONLY failed pages in batches of max 2, keeping already uploaded pages intact
+  // Retry failed pages without re-uploading successful pages.
   const handleRetryFailedOnly = async () => {
     const failedList = capturedPages.filter((p) => p.status === 'failed');
     if (failedList.length === 0) return;
@@ -659,30 +540,26 @@ export default function UploadModal({ isOpen, onClose, currentUser, onUploadSucc
       )
     );
 
-    let finished = 0;
-    setUploadStatusText(`Retrying 0 of ${failedList.length} failed pages...`);
-
     const results = await runWithConcurrency(
       failedList,
       async (page) => {
-        let targetFile = page.file;
-        if (!targetFile && page.dataUrl) {
-          targetFile = await createFileFromDataUrl(page.dataUrl, `page_${page.id}.jpg`);
-        }
-        if (!targetFile) {
-          throw new Error('Could not access image data to retry');
-        }
         try {
+          let targetFile = page.file;
+          if (!targetFile && page.dataUrl) {
+            targetFile = await createFileFromDataUrl(page.dataUrl, `page_${page.id}.jpg`);
+          }
+          if (!targetFile) throw new Error('Could not access image data to retry');
           return await uploadPageItem(page.id, targetFile);
-        } finally {
-          finished += 1;
-          setUploadStatusText(`Retried ${finished} of ${failedList.length} failed pages...`);
+        } catch (error) {
+          // File reconstruction can fail before uploadPageItem has updated status.
+          setCapturedPages(prev => prev.map(p => p.id === page.id && p.status === 'pending'
+            ? { ...p, status: 'failed', isUploading: false, uploadError: 'Please re-select this image.' }
+            : p));
+          throw error;
         }
-      },
-      UPLOAD_CONCURRENCY_LIMIT
+      }
     );
 
-    setUploadStatusText('');
     const stillFailed = results.filter((r) => r.status === 'rejected').length;
     if (stillFailed === 0) {
       setNotification({
@@ -798,6 +675,7 @@ export default function UploadModal({ isOpen, onClose, currentUser, onUploadSucc
           ? {
               ...p,
               file,
+              id: uniqueName,
               dataUrl: localUrl,
               originalName: rawFile.name,
               originalSize: rawFile.size,
@@ -813,7 +691,7 @@ export default function UploadModal({ isOpen, onClose, currentUser, onUploadSucc
     );
 
     try {
-      await uploadPageItem(oldPage.id, file);
+      await uploadPageItem(uniqueName, file);
     } catch {
       // uploadPageItem updates status to 'failed' with error message
     }
@@ -842,75 +720,33 @@ export default function UploadModal({ isOpen, onClose, currentUser, onUploadSucc
     }
   }, [isOpen]);
 
-  // Load Batches when Department changes
+  // Ignore stale reads if another department or batch was selected in the meantime.
   useEffect(() => {
-    async function loadBatches() {
-      if (!selectedDept) {
-        setBatches([]);
-        if (prevDeptRef.current !== '') {
-          setSelectedBatch('');
-          setSelectedSemester('');
-          prevDeptRef.current = '';
-        }
-        return;
-      }
-      try {
-        const q = query(collection(db, 'batches'), where('departmentId', '==', selectedDept));
-        const querySnapshot = await getDocs(q);
-        const bList: Batch[] = [];
-        querySnapshot.forEach((doc) => {
-          bList.push({ id: doc.id, ...doc.data() } as Batch);
-        });
-        setBatches(bList);
-        
-        // Reset only if the department actually changed from the last known value
-        if (prevDeptRef.current !== selectedDept) {
-          setSelectedBatch('');
-          setSelectedSemester('');
-          prevDeptRef.current = selectedDept;
-        }
-      } catch (err) {
-        console.error('Error loading batches:', err);
-      }
-    }
-    loadBatches();
+    let canceled = false;
+    setBatches([]);
+    if (!selectedDept) return;
+    const q = query(collection(db, 'batches'), where('departmentId', '==', selectedDept));
+    getDocs(q).then(snapshot => {
+      if (!canceled) setBatches(snapshot.docs.map(d => ({ id: d.id, ...d.data() } as Batch)));
+    }).catch(err => console.error('Error loading batches:', err));
+    return () => { canceled = true; };
   }, [selectedDept]);
 
-  // Load Semesters when Batch changes
   useEffect(() => {
-    async function loadSemesters() {
-      if (!selectedBatch) {
-        setSemesters([]);
-        if (prevBatchRef.current !== '') {
-          setSelectedSemester('');
-          prevBatchRef.current = '';
-        }
-        return;
-      }
-      try {
-        const q = query(collection(db, 'semesters'), where('batchId', '==', selectedBatch));
-        const querySnapshot = await getDocs(q);
-        const sList: Semester[] = [];
-        querySnapshot.forEach((doc) => {
-          sList.push({ id: doc.id, ...doc.data() } as Semester);
-        });
-        setSemesters(sortSemestersDescending(sList));
-        
-        // Reset only if the batch actually changed from the last known value
-        if (prevBatchRef.current !== selectedBatch) {
-          setSelectedSemester('');
-          prevBatchRef.current = selectedBatch;
-        }
-      } catch (err) {
-        console.error('Error loading semesters:', err);
-      }
-    }
-    loadSemesters();
+    let canceled = false;
+    setSemesters([]);
+    if (!selectedBatch) return;
+    const q = query(collection(db, 'semesters'), where('batchId', '==', selectedBatch));
+    getDocs(q).then(snapshot => {
+      const list = snapshot.docs.map(d => ({ id: d.id, ...d.data() } as Semester));
+      if (!canceled) setSemesters(sortSemestersDescending(list));
+    }).catch(err => console.error('Error loading semesters:', err));
+    return () => { canceled = true; };
   }, [selectedBatch]);
 
   // Handle AI Auto-Extract (Bonus AI feature)
   async function handleAIExtract() {
-    const firstUrl = imageUrls[0]?.trim();
+    const firstUrl = capturedPages[0]?.uploadedUrl?.trim();
     if (!firstUrl) {
       setNotification({ type: 'error', message: 'Please upload at least one question page image first.' });
       return;
@@ -948,7 +784,7 @@ export default function UploadModal({ isOpen, onClose, currentUser, onUploadSucc
             d.name.toLowerCase().includes(analysis.department.toLowerCase())
           );
           if (matchedDept) {
-            setSelectedDept(matchedDept.id);
+            selectDepartment(matchedDept.id);
           }
         }
 
@@ -971,13 +807,14 @@ export default function UploadModal({ isOpen, onClose, currentUser, onUploadSucc
   // Handle form submission (blocks until all pages succeed OR user confirms partial upload)
   async function handleSubmit(e?: React.FormEvent, allowPartialConfirm = false) {
     if (e) e.preventDefault();
+    if (isSubmitting || isAnalyzing || successModalData?.isOpen) return;
     if (!currentUser) {
       setNotification({ type: 'error', message: 'You must be signed in to upload.' });
       return;
     }
 
     // Block saving while any upload is pending or active
-    if (capturedPages.some((p) => p.status === 'pending' || p.status === 'uploading' || p.isUploading)) {
+    if (isUploadingFiles) {
       setNotification({
         type: 'error',
         message: 'Images are still uploading. Please wait for all pages to finish before submitting.'
@@ -985,13 +822,7 @@ export default function UploadModal({ isOpen, onClose, currentUser, onUploadSucc
       return;
     }
 
-    const failedPages = capturedPages.filter((p) => p.status === 'failed' || (!p.uploadedUrl && p.uploadError));
-    const filteredImageUrls = capturedPages
-      .filter((p) => p.status === 'done' || (!p.uploadError && Boolean(p.uploadedUrl)))
-      .map((p) => (p.uploadedUrl ? formatImageUrl(p.uploadedUrl.trim()) : ''))
-      .filter((u) => u && !u.startsWith('blob:'));
-
-    if (!selectedDept || !selectedBatch || !selectedSemester || !courseName) {
+    if (!selectedDept || !selectedBatch || !selectedSemester || !courseName.trim()) {
       setNotification({
         type: 'error',
         message: 'Please select Department, Batch, Semester, and enter Course Name before submitting.'
@@ -999,11 +830,11 @@ export default function UploadModal({ isOpen, onClose, currentUser, onUploadSucc
       return;
     }
 
-    if (filteredImageUrls.length === 0) {
+    if (imageUrls.length === 0) {
       setNotification({
         type: 'error',
         message:
-          failedPages.length > 0
+          failedPagesCount > 0
             ? 'All selected pages failed to upload. Please tap "Retry failed only" before saving.'
             : 'Please upload at least one valid question page image.'
       });
@@ -1011,7 +842,7 @@ export default function UploadModal({ isOpen, onClose, currentUser, onUploadSucc
     }
 
     // Require explicit user confirmation before saving if some pages failed
-    if (failedPages.length > 0 && !allowPartialConfirm) {
+    if (failedPagesCount > 0 && !allowPartialConfirm) {
       setShowPartialConfirm(true);
       return;
     }
@@ -1045,12 +876,9 @@ export default function UploadModal({ isOpen, onClose, currentUser, onUploadSucc
         courseCode: courseCode.trim() ? courseCode.trim().toUpperCase() : 'N/A',
         courseName: courseName.trim(),
         teacher: teacher.trim() || 'Not Specified',
-        imageUrl: filteredImageUrls[0],
-        imageUrls: filteredImageUrls,
-        deleteUrls: Array.from(new Set([
-          ...deleteUrls,
-          ...capturedPages.map(p => p.deleteUrl || '')
-        ])).filter(Boolean),
+        imageUrl: imageUrls[0],
+        imageUrls,
+        deleteUrls,
         pdfUrl: pdfUrl.trim() || null,
         departmentId: selectedDept,
         batchId: selectedBatch,
@@ -1069,6 +897,7 @@ export default function UploadModal({ isOpen, onClose, currentUser, onUploadSucc
       };
 
       await addDoc(collection(db, 'questions'), questionData);
+      resetForm();
       
       // Calculate user's total uploads and total loves
       let totalUploads = 1;
@@ -1110,8 +939,6 @@ export default function UploadModal({ isOpen, onClose, currentUser, onUploadSucc
     setCourseCode('');
     setCourseName('');
     setTeacher('');
-    setImageUrls([]);
-    setDeleteUrls([]);
     setCapturedPages([]);
     setPdfUrl('');
     setNotification(null);
@@ -1142,6 +969,7 @@ export default function UploadModal({ isOpen, onClose, currentUser, onUploadSucc
             </div>
           </div>
           <button 
+            disabled={isSubmitting}
             onClick={onClose}
             className="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-900 transition-colors"
           >
@@ -1150,7 +978,7 @@ export default function UploadModal({ isOpen, onClose, currentUser, onUploadSucc
         </div>
 
         {/* Content Form */}
-        <form onSubmit={handleSubmit} className="flex-1 overflow-y-auto p-6 space-y-6">
+        <form inert={isSubmitting} onSubmit={handleSubmit} className="flex-1 overflow-y-auto p-6 space-y-6">
           {hasDraft && (
             <div id="draft-banner" className="p-3 bg-indigo-50/50 dark:bg-indigo-950/20 border border-indigo-100 dark:border-indigo-900/40 rounded-xl flex items-center justify-between text-xs text-indigo-800 dark:text-indigo-300 font-medium">
               <span className="flex items-center gap-1.5">
@@ -1159,6 +987,7 @@ export default function UploadModal({ isOpen, onClose, currentUser, onUploadSucc
               </span>
               <button
                 type="button"
+                disabled={isAnalyzing || isUploadingFiles}
                 onClick={resetForm}
                 className="text-indigo-600 dark:text-indigo-400 hover:text-indigo-800 dark:hover:text-indigo-200 underline font-semibold cursor-pointer"
               >
@@ -1189,7 +1018,7 @@ export default function UploadModal({ isOpen, onClose, currentUser, onUploadSucc
               <select
                 id="upload-dept-select"
                 value={selectedDept}
-                onChange={(e) => setSelectedDept(e.target.value)}
+                onChange={(e) => selectDepartment(e.target.value)}
                 className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
                 required
               >
@@ -1205,7 +1034,7 @@ export default function UploadModal({ isOpen, onClose, currentUser, onUploadSucc
               <select
                 id="upload-batch-select"
                 value={selectedBatch}
-                onChange={(e) => setSelectedBatch(e.target.value)}
+                onChange={(e) => { setSelectedBatch(e.target.value); setSelectedSemester(''); }}
                 disabled={!selectedDept}
                 className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500 disabled:opacity-50"
                 required
@@ -1398,7 +1227,7 @@ export default function UploadModal({ isOpen, onClose, currentUser, onUploadSucc
                 {isUploadingFiles ? (
                   <>
                     <Loader2 className="w-8 h-8 text-indigo-500 animate-spin" />
-                    <p className="text-sm font-semibold text-slate-800 dark:text-slate-200">{uploadStatusText || 'Uploading pages...'}</p>
+                    <p className="text-sm font-semibold text-slate-800 dark:text-slate-200">Uploading pages... {donePagesCount + failedPagesCount} of {capturedPages.length} processed</p>
                     <p className="text-[11px] text-slate-400">Previews are ready below! Uploading in background...</p>
                   </>
                 ) : (
@@ -1612,6 +1441,7 @@ export default function UploadModal({ isOpen, onClose, currentUser, onUploadSucc
         <div className="p-5 border-t border-slate-100 dark:border-slate-800 flex items-center justify-end gap-3 bg-slate-50/50 dark:bg-slate-900/20">
           <button
             type="button"
+            disabled={isSubmitting}
             onClick={onClose}
             className="px-4 py-2 border border-slate-200 dark:border-slate-800 rounded-xl text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-900 text-sm font-medium transition-colors"
           >
@@ -1620,7 +1450,7 @@ export default function UploadModal({ isOpen, onClose, currentUser, onUploadSucc
           <button
             type="button"
             onClick={() => handleSubmit()}
-            disabled={isSubmitting || isUploadingFiles}
+            disabled={isSubmitting || isUploadingFiles || isAnalyzing}
             className="px-5 py-2 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white rounded-xl text-sm font-semibold shadow-md shadow-indigo-600/15 flex items-center gap-1.5 transition-all"
           >
             {isSubmitting ? (
@@ -1722,7 +1552,7 @@ export default function UploadModal({ isOpen, onClose, currentUser, onUploadSucc
                           totalCount={capturedPages.length}
                           onMoveUp={handleMovePageUp}
                           onMoveDown={handleMovePageDown}
-                          onStartCrop={handleStartCrop}
+                          onStartCrop={setCroppingPageIndex}
                           onExpandPreview={(url) => setExpandedPreviewUrl(url)}
                           onRemove={handleRemoveCapturedPage}
                           onTriggerRetakeBrowse={handleTriggerRetakeBrowse}
@@ -1809,12 +1639,15 @@ export default function UploadModal({ isOpen, onClose, currentUser, onUploadSucc
             const target = capturedPages[croppingPageIndex];
             if (!target) return;
             setCroppingPageIndex(null);
+            // A previous upload may still complete. Give this revision its own ID.
+            const revisionId = generateUniquePaperFileName(file.name);
 
             setCapturedPages((prev) =>
               prev.map((p) =>
                 p.id === target.id
                   ? {
                       ...p,
+                      id: revisionId,
                       file,
                       dataUrl,
                       status: 'uploading',
@@ -1828,7 +1661,7 @@ export default function UploadModal({ isOpen, onClose, currentUser, onUploadSucc
             );
 
             try {
-              await uploadPageItem(target.id, file);
+              await uploadPageItem(revisionId, file);
             } catch {
               // Status marked failed inside uploadPageItem
             }
@@ -1957,7 +1790,6 @@ export default function UploadModal({ isOpen, onClose, currentUser, onUploadSucc
                 type="button"
                 onClick={() => {
                   setSuccessModalData(null);
-                  resetForm();
                   onUploadSuccess();
                   onClose();
                 }}
@@ -1970,7 +1802,6 @@ export default function UploadModal({ isOpen, onClose, currentUser, onUploadSucc
                 type="button"
                 onClick={() => {
                   setSuccessModalData(null);
-                  resetForm();
                 }}
                 className="w-full py-2.5 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 text-xs font-bold rounded-xl transition-colors cursor-pointer"
               >
