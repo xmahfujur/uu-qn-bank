@@ -36,6 +36,7 @@ import {
   AuthErrorInfo
 } from '../firebase/config';
 import ThemeToggle from './ThemeToggle';
+import { InboxButton, InboxNotice } from './Inbox';
 import UserAvatar from './UserAvatar';
 import { PWAInstallEntryPopup, PWAInstallButton, OfflineIndicator } from './PWAInstallPrompt';
 import { SiteAnnouncementPopup } from './SiteAnnouncementPopup';
@@ -224,7 +225,7 @@ export default function Layout({
               <div className="w-9 h-9 bg-indigo-600 rounded-xl text-white flex items-center justify-center shadow-sm shadow-indigo-600/20 group-hover:scale-105 group-active:scale-95 transition-transform duration-150 shrink-0">
                 <BookOpen className="w-4.5 h-4.5" />
               </div>
-              <span className="font-extrabold text-base sm:text-lg tracking-tight font-display text-slate-950 dark:text-white whitespace-nowrap">
+              <span className={`font-extrabold text-base sm:text-lg tracking-tight font-display text-slate-950 dark:text-white whitespace-nowrap ${currentUser ? 'max-[430px]:hidden' : ''}`}>
                 UU Qn Bank
               </span>
             </button>
@@ -320,6 +321,7 @@ export default function Layout({
             <div className="hidden lg:flex items-center gap-2 shrink-0">
               <PWAInstallButton />
               <ThemeToggle />
+              {currentUser && <InboxButton />}
 
               <span
                 aria-hidden="true"
@@ -357,6 +359,7 @@ export default function Layout({
                 <div className="relative" ref={userMenuRef}>
                   <button
                     id="nav-user-dropdown-btn"
+                    aria-label="Account menu"
                     type="button"
                     onClick={() => setShowUserDropdown(!showUserDropdown)}
                     aria-expanded={showUserDropdown}
@@ -372,7 +375,7 @@ export default function Layout({
                       size="sm"
                       className="w-7 h-7"
                     />
-                    <div className="leading-tight max-w-[92px] xl:max-w-[135px]">
+                    <div className="hidden 2xl:block leading-tight max-w-[110px]">
                       <p className="text-xs font-bold text-slate-900 dark:text-white truncate">
                         @{currentUser.username}
                       </p>
@@ -420,6 +423,7 @@ export default function Layout({
                           <UserIcon className="w-4 h-4 text-indigo-500 shrink-0" />
                           <span>My Profile Workspace</span>
                         </button>
+                        <div onClick={() => setShowUserDropdown(false)}><InboxButton menu /></div>
                         <div className="border-t border-slate-100 dark:border-slate-900 my-1" />
                         <button
                           id="dropdown-logout-btn"
@@ -458,6 +462,7 @@ export default function Layout({
             <div className="flex items-center lg:hidden gap-1.5 sm:gap-2 shrink-0">
               <PWAInstallButton compact />
               <ThemeToggle />
+              {currentUser && <InboxButton />}
 
               {/* Compact Upload button visible on tablet/narrow desktop (sm to lg) */}
               <button
@@ -514,6 +519,7 @@ export default function Layout({
                         <UserIcon className="w-4 h-4 text-indigo-500 shrink-0" />
                         <span>My Profile Workspace</span>
                       </button>
+                      <div onClick={() => setShowUserDropdown(false)}><InboxButton menu /></div>
                       {currentUser && (currentUser.role === 'super_admin' || currentUser.role === 'moderator') && (
                         <button
                           type="button"
@@ -796,6 +802,7 @@ export default function Layout({
 
       {/* Main Core View Area */}
       <main className="flex-1 pb-20 md:pb-0">
+        {currentUser && <InboxNotice />}
         {authError && authError.category !== 'unauthorized-domain' && (
           <div className="max-w-xl mx-auto mt-6 mx-4 p-4 bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900/50 rounded-2xl flex items-start gap-3 shadow-lg animate-in fade-in duration-200">
             <div className="p-2 bg-amber-100 dark:bg-amber-900/40 rounded-xl text-amber-600 dark:text-amber-400 shrink-0 mt-0.5">

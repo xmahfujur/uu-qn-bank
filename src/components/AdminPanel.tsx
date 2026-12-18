@@ -40,6 +40,7 @@ import {
   Copy,
   Info,
   Megaphone,
+  MessageCircle,
   PanelLeftClose,
   PanelLeftOpen,
   Menu,
@@ -63,6 +64,7 @@ import {
 import EditQuestionModal from './EditQuestionModal';
 import { PaperShiftButtons } from './PaperShiftControls';
 import UserAvatar from './UserAvatar';
+import { useInbox } from './Inbox';
 import AuditLogsView from './AuditLogsView';
 import QuickPaperPreviewModal from './QuickPaperPreviewModal';
 import SitePopupAdminTab from './SitePopupAdminTab';
@@ -82,6 +84,7 @@ interface AdminPanelProps {
 }
 
 export default function AdminPanel({ currentUser, onNavigateToQuestion }: AdminPanelProps) {
+  const inbox = useInbox();
   // Navigation inside Admin Panel with session memory so changing items never resets view
   const [activeTab, setActiveTab] = useState<'analytics' | 'visitors' | 'hierarchy' | 'questions' | 'users' | 'reports' | 'faculties' | 'popup' | 'logs'>(() => {
     try {
@@ -279,7 +282,7 @@ export default function AdminPanel({ currentUser, onNavigateToQuestion }: AdminP
     // 5. Users Listener
     const unsubUsers = onSnapshot(collection(db, 'users'), (snap) => {
       const uList: UserProfile[] = [];
-      snap.forEach(doc => uList.push({ uid: doc.id, ...doc.data() } as any as UserProfile));
+      snap.forEach(doc => uList.push({ ...doc.data(), uid: doc.id } as UserProfile));
       setUsers(uList);
     }, (err) => {
       console.error('Error in users listener:', err);
@@ -3008,6 +3011,12 @@ export default function AdminPanel({ currentUser, onNavigateToQuestion }: AdminP
                 <h3 className="text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
                   <Users className="w-5 h-5 text-indigo-500" />
                   <span>Student Community Accounts</span>
+                  {inbox.admin && (
+                    <button type="button" onClick={() => inbox.open()}
+                      className="inline-flex gap-1 items-center px-3 py-2 rounded-xl text-xs bg-indigo-600 text-white cursor-pointer">
+                      <MessageCircle size={15} /> Inbox {inbox.unread || ''}
+                    </button>
+                  )}
                 </h3>
                 <p className="text-xs text-slate-500 mt-0.5">
                   Promote students to moderators, audit contribution love points, or ban abusive accounts.
@@ -3076,6 +3085,18 @@ export default function AdminPanel({ currentUser, onNavigateToQuestion }: AdminP
                           <div className="min-w-0">
                             <p className="font-bold text-slate-900 dark:text-white">@{u.username}</p>
                             <p className="text-[10px] text-slate-400 truncate">{u.email}</p>
+                            {inbox.admin && !isSelf && u.role !== 'super_admin' && (
+                              <div className="mt-2 flex items-center gap-2">
+                                <button type="button" onClick={() => inbox.open(u)}
+                                  className="inline-flex gap-1 items-center px-2.5 py-2 font-semibold rounded-lg text-indigo-700 bg-indigo-50 dark:text-indigo-300 dark:bg-indigo-950 cursor-pointer">
+                                  <MessageCircle size={14} /> Message
+                                </button>
+                                <button type="button" onClick={() => inbox.open(u, 'warning')}
+                                  className="inline-flex gap-1 items-center px-2.5 py-2 font-semibold rounded-lg text-amber-800 bg-amber-50 dark:text-amber-300 dark:bg-amber-950 cursor-pointer">
+                                  <AlertTriangle size={14} /> Warn
+                                </button>
+                              </div>
+                            )}
                           </div>
                         </td>
 

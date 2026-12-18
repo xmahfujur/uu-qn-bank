@@ -268,6 +268,7 @@ export async function syncUserProfile(user: FirebaseUser): Promise<UserProfile> 
 
       const merged: UserProfile = {
         ...data,
+        uid: user.uid,
         email: email || data.email,
         username: trueUsername,
         ...photo,

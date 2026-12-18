@@ -12,15 +12,15 @@ service cloud.firestore {
       return request.auth != null;
     }
 
-    // Helper to get user role
-    function getUserData() {
-      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    function isOwner() {
+      return isAuthenticated() && request.auth.token.get('email_verified', false)
+        && request.auth.token.get('email', '').lower() == 'mr074770@gmail.com';
     }
 
     // Helper function to check if the user is super admin
     function isAdmin() {
       return isAuthenticated() && (
-        (request.auth.token.email != null && request.auth.token.email.matches('(?i)mr074770@gmail\\.com')) ||
+        isOwner() ||
         (exists(/databases/$(database)/documents/users/$(request.auth.uid)) && 
          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'super_admin')
       );
@@ -38,9 +38,14 @@ service cloud.firestore {
     // Users collection
     match /users/{userId} {
       allow read: if true;
-      allow create: if isAuthenticated() && request.auth.uid == userId;
+      // A new account cannot grant itself access to the admin inbox.
+      allow create: if isAuthenticated() && request.auth.uid == userId
+        && request.resource.data.uid == userId
+        && request.resource.data.email == request.auth.token.email
+        && (request.resource.data.role == 'user' ||
+            (isOwner() && request.resource.data.role == 'super_admin'));
       allow update: if isAuthenticated() && (
-        (request.auth.uid == userId && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['role', 'banned'])) ||
+        (request.auth.uid == userId && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['uid', 'email', 'role', 'banned', 'status'])) ||
         isAdmin() ||
         request.resource.data.diff(resource.data).affectedKeys().hasOnly(['likesReceived'])
       );
@@ -95,6 +100,52 @@ service cloud.firestore {
       allow create: if isAuthenticated() && request.resource.data.userId == request.auth.uid;
       allow update: if isAuthenticated() && resource.data.userId == request.auth.uid;
       allow delete: if isAuthenticated() && resource.data.userId == request.auth.uid;
+    }
+
+    // One private conversation per student. Moderators have student access only.
+    match /adminChats/{studentId} {
+      function participant() {
+        return isAuthenticated() && (request.auth.uid == studentId || isAdmin());
+      }
+
+      function validMessage(msg) {
+        return participant()
+          && msg.keys().hasOnly(['senderId', 'fromAdmin', 'kind', 'text', 'createdAt'])
+          && msg.senderId == request.auth.uid
+          && msg.fromAdmin == isAdmin()
+          && (msg.fromAdmin ? request.auth.uid != studentId : request.auth.uid == studentId)
+          && (msg.kind == 'message' || (msg.kind == 'warning' && msg.fromAdmin))
+          && msg.text is string && msg.text.size() > 0 && msg.text.size() <= 2000
+          && msg.text.matches('(?s).*\\S.*') && msg.createdAt == request.time;
+      }
+
+      // The summary and immutable history entry must be written together.
+      function validSend(data) {
+        return data.keys().hasOnly(['latest', 'lastId', 'seenId'])
+          && data.seenId == '' && data.lastId.matches('[a-zA-Z0-9]{20}')
+          && validMessage(data.latest)
+          && exists(/databases/$(database)/documents/users/$(studentId))
+          && !exists(/databases/$(database)/documents/adminChats/$(studentId)/messages/$(data.lastId))
+          && getAfter(/databases/$(database)/documents/adminChats/$(studentId)/messages/$(data.lastId)).data == data.latest;
+      }
+
+      function markSeen() {
+        return participant() && resource.data.latest.fromAdmin != isAdmin()
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['seenId'])
+          && request.resource.data.seenId == resource.data.lastId;
+      }
+
+      allow get: if participant();
+      allow list: if isAdmin();
+      allow create: if validSend(request.resource.data);
+      allow update: if markSeen() || validSend(request.resource.data);
+
+      match /messages/{messageId} {
+        allow read: if participant();
+        allow create: if validMessage(request.resource.data)
+          && getAfter(/databases/$(database)/documents/adminChats/$(studentId)).data.lastId == messageId
+          && getAfter(/databases/$(database)/documents/adminChats/$(studentId)).data.latest == request.resource.data;
+      }
     }
 
     // Faculties collection

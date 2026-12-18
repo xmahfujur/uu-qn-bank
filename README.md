@@ -8,6 +8,22 @@ This contains everything you need to run your app locally.
 
 View your app in AI Studio: https://ai.studio/apps/a907c779-9c34-4a40-a3e6-6cad1f26ff8d
 
+## Private inbox
+
+Signed-in students can open **Contact admin** in the header. Super admins share the **Admin inbox** and can start a conversation or warning from **Admin Panel → Student Accounts**. Moderators can use their own conversation. The unread badge counts conversations. Warnings are in-app messages and do not change account status.
+
+The inbox uses Firestore rules deployed separately from the Vercel build. Run the access tests with a local Firebase CLI and compatible Java runtime.
+
+```sh
+firebase emulators:exec --only firestore --project demo-uu-chat "npm run test:chat"
+```
+
+After reviewing the target project's active rules against `firestore.rules`, publish the rules before releasing the web app.
+
+```sh
+firebase deploy --only firestore:rules --project <project-id>
+```
+
 ## Run Locally
 
 **Prerequisites:**  Node.js

@@ -1,5 +1,25 @@
 {
   "entities": {
+    "ChatMessage": {
+      "type": "object",
+      "properties": {
+        "senderId": { "type": "string" },
+        "fromAdmin": { "type": "boolean" },
+        "kind": { "type": "string", "enum": ["message", "warning"] },
+        "text": { "type": "string", "maxLength": 2000 },
+        "createdAt": { "type": "timestamp" }
+      },
+      "required": ["senderId", "fromAdmin", "kind", "text", "createdAt"]
+    },
+    "ChatThread": {
+      "type": "object",
+      "properties": {
+        "latest": { "$ref": "#/entities/ChatMessage" },
+        "lastId": { "type": "string" },
+        "seenId": { "type": "string" }
+      },
+      "required": ["latest", "lastId", "seenId"]
+    },
     "UserProfile": {
       "title": "UserProfile",
       "description": "User profile in the university question bank system",
@@ -189,6 +209,8 @@
   },
   "firestore": {
     "/users/{userId}": { "schema": "UserProfile", "description": "User profiles" },
+    "/adminChats/{studentId}": { "schema": "ChatThread", "description": "Private student and admin inbox summary" },
+    "/adminChats/{studentId}/messages/{messageId}": { "schema": "ChatMessage", "description": "Immutable messages and warnings" },
     "/departments/{deptId}": { "schema": "Department", "description": "University departments" },
     "/batches/{batchId}": { "schema": "Batch", "description": "Batches belonging to departments" },
     "/semesters/{semesterId}": { "schema": "Semester", "description": "Semester periods in a batch" },

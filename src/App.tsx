@@ -26,6 +26,7 @@ import { googleAccountPhoto, resolveProfilePhoto } from './utils/profilePhoto';
 
 // Import modular sub-components
 import Layout from './components/Layout';
+import { InboxProvider } from './components/Inbox';
 import Hero from './components/Hero';
 import Dashboard from './components/Dashboard';
 import Profile from './components/Profile';
@@ -167,6 +168,7 @@ export default function App() {
                 setCurrentUser((prev) => ({
                   ...(prev || profile),
                   ...data,
+                  uid: firebaseUser.uid,
                   ...resolveProfilePhoto(googleAccountPhoto(firebaseUser), data),
                   username: authoritativeUsername,
                   role: isSuper ? 'super_admin' : data.role || 'user'
@@ -380,6 +382,7 @@ export default function App() {
   }
 
   return (
+    <InboxProvider key={JSON.stringify([currentUser?.uid, currentUser?.role])} user={currentUser}>
     <Layout
       currentUser={currentUser}
       authError={authError}
@@ -507,5 +510,6 @@ export default function App() {
         </div>
       )}
     </Layout>
+    </InboxProvider>
   );
 }
