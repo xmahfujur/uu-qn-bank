@@ -12,10 +12,11 @@ import {
 import { SitePopupConfig, SitePopupTheme, UserProfile } from '../types';
 import {
   DEFAULT_SITE_POPUP_CONFIG,
-  hasSeenSitePopupToday,
-  markSitePopupSeenToday,
   subscribeToSitePopupConfig
 } from '../utils/sitePopup';
+import { markPopupShown, nextPopup, type PopupKind } from '../utils/popupTiming';
+import { usePWAInstall } from '../utils/usePWAInstall';
+import { PWAInstallEntryPopup } from './PWAInstallPrompt';
 import { formatImageUrl } from '../utils/imageUrl';
 
 interface ThemePalette {
@@ -196,7 +197,7 @@ export const SitePopupCard: React.FC<SitePopupCardProps> = ({
 
 interface SiteAnnouncementPopupProps {
   currentUser: UserProfile | null;
-  searching: boolean;
+  paused: boolean;
   onOpenUpload: () => void;
   onTriggerAuth: () => void;
   onNavigate: (view: 'dashboard' | 'calendar') => void;
@@ -204,63 +205,95 @@ interface SiteAnnouncementPopupProps {
 
 export const SiteAnnouncementPopup: React.FC<SiteAnnouncementPopupProps> = ({
   currentUser,
-  searching,
+  paused,
   onOpenUpload,
   onTriggerAuth,
   onNavigate
 }) => {
   const prefersReducedMotion = useReducedMotion();
-  const [liveConfig, setLiveConfig] = useState<SitePopupConfig>(DEFAULT_SITE_POPUP_CONFIG);
+  const [liveConfig, setLiveConfig] = useState<SitePopupConfig | null>(null);
   const [previewConfig, setPreviewConfig] = useState<SitePopupConfig | null>(null);
-  const [isOpen, setIsOpen] = useState(false);
-  const [showNotice, setShowNotice] = useState(false);
+  const [active, setActive] = useState<PopupKind | null>(null);
+  const app = usePWAInstall();
+  const installAvailable = app.canShowInstallUI;
+  const enabled = !!liveConfig?.enabled && !!liveConfig.title.trim();
 
   const closePopup = useCallback(() => {
-    setIsOpen(false);
+    setActive(null);
     setPreviewConfig(null);
   }, []);
 
-  // Subscribe to global admin popup config in Firestore
-  useEffect(() => {
-    const unsub = subscribeToSitePopupConfig((cfg) => {
-      setLiveConfig(cfg);
-    });
-    return () => unsub();
-  }, []);
+  useEffect(() => subscribeToSitePopupConfig(setLiveConfig), []);
 
-  // Offer the daily announcement without interrupting the first search or upload.
   useEffect(() => {
-    if (searching || previewConfig || !liveConfig.enabled || !liveConfig.title.trim() || hasSeenSitePopupToday()) return;
-    markSitePopupSeenToday();
-    setShowNotice(true);
-  }, [searching, previewConfig, liveConfig.enabled, liveConfig.title]);
+    if (active === 'install' && !installAvailable) closePopup();
+    if (active === 'announcement' && !previewConfig && !enabled) closePopup();
+  }, [active, installAvailable, enabled, previewConfig, closePopup]);
 
-  // Listen for Admin Panel preview triggers
+  // One queue keeps the two dialogs separate, including when Firebase loads slowly.
   useEffect(() => {
-    const handlePreview = (e: Event) => {
-      const custom = e as CustomEvent<SitePopupConfig>;
-      if (custom.detail) {
-        setPreviewConfig(custom.detail);
-        setIsOpen(true);
+    if (active || paused) return;
+    let timer: number;
+    function tryOpen() {
+      if (document.hidden) return;
+      if (document.querySelector('dialog[open], [aria-modal="true"]') ||
+          document.activeElement?.matches('input, textarea, select, [contenteditable="true"]')) {
+        timer = window.setTimeout(tryOpen, 1200);
+        return;
       }
+      // Another tab may have displayed a popup while this one was waiting.
+      const kind = nextPopup(enabled, installAvailable);
+      if (!kind) return;
+      markPopupShown(kind);
+      setActive(kind);
+    }
+    function schedule() {
+      window.clearTimeout(timer);
+      if (document.hidden) return;
+      const next = nextPopup(enabled, installAvailable);
+      if (!next) return;
+      const delay = !liveConfig ? 4500 : next === 'announcement' ? 850 : 1800;
+      timer = window.setTimeout(tryOpen, delay);
+    }
+    schedule();
+    document.addEventListener('visibilitychange', schedule);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener('visibilitychange', schedule);
     };
-    window.addEventListener('open-site-popup-preview', handlePreview);
-    return () => window.removeEventListener('open-site-popup-preview', handlePreview);
-  }, []);
+  }, [active, paused, enabled, installAvailable, liveConfig]);
 
-  // Close with Escape key
+  // Admin previews never consume the visitor timer. Manual installs stay available.
   useEffect(() => {
-    if (!isOpen) return;
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        closePopup();
-      }
+    const preview = (event: Event) => {
+      const config = (event as CustomEvent<SitePopupConfig>).detail;
+      if (!config) return;
+      setPreviewConfig(config);
+      setActive('announcement');
+    };
+    const install = () => {
+      if (!installAvailable || active) return;
+      markPopupShown('install');
+      setActive('install');
+    };
+    window.addEventListener('open-site-popup-preview', preview);
+    window.addEventListener('open-pwa-install-modal', install);
+    return () => {
+      window.removeEventListener('open-site-popup-preview', preview);
+      window.removeEventListener('open-pwa-install-modal', install);
+    };
+  }, [active, installAvailable]);
+
+  useEffect(() => {
+    if (!active) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') closePopup();
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, closePopup]);
+  }, [active, closePopup]);
 
-  const activeConfig = previewConfig || liveConfig;
+  const activeConfig = previewConfig || liveConfig || DEFAULT_SITE_POPUP_CONFIG;
 
   const handleCtaAction = () => {
     if (previewConfig) {
@@ -298,22 +331,10 @@ export const SiteAnnouncementPopup: React.FC<SiteAnnouncementPopupProps> = ({
 
   return (
     <AnimatePresence>
-      {showNotice && liveConfig.enabled && !searching && !isOpen && (
-        <aside key="daily-notice" aria-label="Announcement" className="bg-indigo-50 dark:bg-indigo-950 text-indigo-800 dark:text-indigo-200">
-          <div className="mx-auto flex items-center gap-2 max-w-7xl px-3 sm:px-6 lg:px-8">
-            <button type="button" className="flex min-w-0 items-center gap-2 py-2 text-xs font-semibold cursor-pointer hover:underline"
-              onClick={() => { setShowNotice(false); setIsOpen(true); }}>
-              <Megaphone className="size-4 shrink-0" />
-              <span className="truncate">{liveConfig.title}</span>
-              <ArrowRight className="size-3.5 shrink-0" />
-            </button>
-            <button type="button" aria-label="Dismiss announcement" className="ml-auto p-2 cursor-pointer" onClick={() => setShowNotice(false)}>
-              <X className="size-4" />
-            </button>
-          </div>
-        </aside>
+      {active === 'install' && installAvailable && (
+        <PWAInstallEntryPopup key="install" app={app} onClose={closePopup} />
       )}
-      {isOpen && (
+      {active === 'announcement' && (
         <motion.div key="announcement-dialog"
           initial={prefersReducedMotion ? false : { opacity: 0 }}
           animate={{ opacity: 1 }}
@@ -331,7 +352,7 @@ export const SiteAnnouncementPopup: React.FC<SiteAnnouncementPopupProps> = ({
             exit={prefersReducedMotion ? undefined : { opacity: 0, y: 12, scale: 0.97 }}
             transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md"
+            className="w-full max-w-md max-h-[92dvh] overflow-y-auto rounded-3xl"
           >
             <SitePopupCard
               config={activeConfig}

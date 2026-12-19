@@ -3,7 +3,7 @@ import { AlertTriangle, ArrowLeft, CheckCheck, Inbox, Loader2, MessageCircle, Se
 import { collection, doc, limit, onSnapshot, orderBy, query, where } from 'firebase/firestore';
 import { db } from '../firebase/config';
 import type { UserProfile } from '../types';
-import { CHAT_LIMIT, isUnread, markChatSeen, sendChatMessage, type ChatMessage, type ChatThread, type MessageKind } from '../utils/adminChat';
+import { CHAT_LIMIT, inboxRows, isUnread, markChatSeen, sendChatMessage, type ChatMessage, type ChatThread, type MessageKind } from '../utils/adminChat';
 import UserAvatar from './UserAvatar';
 
 type OpenInbox = (student?: UserProfile, kind?: MessageKind) => void;
@@ -127,25 +127,32 @@ function StudentList({ threads }: { threads: ChatThread[] }) {
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState('Loading students…');
   useEffect(() => onSnapshot(collection(db, 'users'), snapshot => {
-    setStudents(snapshot.docs.map(d => ({ ...d.data(), uid: d.id } as UserProfile)).filter(u => u.role !== 'super_admin'));
+    setStudents(snapshot.docs.map(d => ({ ...d.data(), uid: d.id } as UserProfile)));
     setStatus('');
   }, () => setStatus('Could not load students. Reopen the inbox to retry.')), []);
-  const byId = new Map(threads.map(t => [t.studentId, t]));
-  const byUser = new Map(students.map(s => [s.uid, s]));
-  const term = search.trim().replace(/^@/, '').toLowerCase();
-  const ordered = [...threads.map(t => byUser.get(t.studentId)), ...students.filter(s => !byId.has(s.uid))]
-    .filter((s): s is UserProfile => !!s && `${s.username} ${s.email}`.toLowerCase().includes(term));
+  const rows = inboxRows(threads, students, search);
+  const searching = !!search.trim().replace(/^@/, '').trim();
   return (
     <>
       <label className="m-4 px-3 py-2.5 flex items-center gap-2 rounded-xl bg-slate-100 dark:bg-slate-900">
         <Search size={17} className="text-slate-500" />
-        <input type="search" aria-label="Search students" placeholder="Search students by username or email" value={search}
-          onChange={e => setSearch(e.target.value)} className="min-w-0 flex-1 text-sm outline-none" />
+        <input type="search" aria-label="Search students" placeholder="Search by username or email" value={search}
+          onChange={e => setSearch(e.target.value)} className="min-w-0 flex-1 text-base sm:text-sm outline-none" />
       </label>
       <div className="overflow-y-auto min-h-0 pb-4">
-        <p className="px-5 py-2 text-xs font-semibold text-slate-500 dark:text-slate-400">{status || (ordered.length ? 'Select a student to message or warn' : 'No matching students')}</p>
-        {ordered.map(student => {
-          const thread = byId.get(student.uid);
+        <p role="status" className="px-5 py-2 text-xs font-semibold text-slate-500 dark:text-slate-400">
+          {status || (searching ? (rows.length ? 'Search results' : 'No matching students') : 'Conversations')}
+        </p>
+        {!status && !searching && !rows.length && (
+          <div className="text-center px-6 py-12">
+            <MessageCircle className="mx-auto mb-3 text-indigo-500" size={30} />
+            <p className="font-semibold">No conversations yet</p>
+            <p className="text-sm mt-1 text-slate-500 dark:text-slate-400">
+              Search for a student above to send a message or warning.
+            </p>
+          </div>
+        )}
+        {rows.map(({ student, thread }) => {
           const unread = thread && isUnread(thread, true);
           return (
             <button key={student.uid} type="button" onClick={() => open(student)}
@@ -158,7 +165,13 @@ function StudentList({ threads }: { threads: ChatThread[] }) {
                   {thread.latest.kind === 'warning' ? 'Warning · ' : thread.latest.fromAdmin ? 'Admin · ' : ''}{thread.latest.text}
                 </span>}
               </span>
-              {unread ? <span className="bg-indigo-600 text-white font-semibold rounded-full text-xs px-2 py-1">New</span> : <MessageCircle size={17} className="text-indigo-500" />}
+              {unread ? (
+                <span className="bg-indigo-600 text-white font-semibold rounded-full text-xs px-2 py-1">New</span>
+              ) : thread ? (
+                <MessageCircle size={17} className="text-indigo-500" />
+              ) : (
+                <span className="rounded-xl px-3 py-2 bg-indigo-50 text-indigo-700 dark:bg-indigo-950 dark:text-indigo-200 text-xs font-semibold">Message</span>
+              )}
             </button>
           );
         })}

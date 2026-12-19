@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import {
   Download,
   X,
@@ -13,39 +13,16 @@ import {
 } from 'lucide-react';
 import { usePWAInstall, useOnlineStatus } from '../utils/usePWAInstall';
 
-export const PWAInstallEntryPopup: React.FC = () => {
-  const {
-    isInstallable,
-    canShowInstallUI,
-    isInstalled,
-    isIOS,
-    isAndroid,
-    install,
-    markAsInstalled
-  } = usePWAInstall();
-  const [isOpen, setIsOpen] = useState(false);
+export function PWAInstallEntryPopup({ app, onClose }: {
+  app: ReturnType<typeof usePWAInstall>;
+  onClose: () => void;
+}) {
+  const { isInstallable, isIOS, isAndroid, install, markAsInstalled } = app;
   const [showManualGuide, setShowManualGuide] = useState(false);
   const [installing, setInstalling] = useState(false);
 
-  // Allow navbar Install button to open this modal on demand when user hasn't installed the app
-  useEffect(() => {
-    const handleOpenRequest = () => {
-      if (isInstalled || !canShowInstallUI) return;
-      setShowManualGuide(false);
-      setIsOpen(true);
-    };
-    window.addEventListener('open-pwa-install-modal', handleOpenRequest);
-    return () => window.removeEventListener('open-pwa-install-modal', handleOpenRequest);
-  }, [isInstalled, canShowInstallUI]);
-
-  const handleDismiss = () => {
-    setIsOpen(false);
-    setShowManualGuide(false);
-  };
-
   const handleAlreadyInstalled = () => {
-    setIsOpen(false);
-    setShowManualGuide(false);
+    onClose();
     markAsInstalled();
   };
 
@@ -55,7 +32,7 @@ export const PWAInstallEntryPopup: React.FC = () => {
       const outcome = await install();
       setInstalling(false);
       if (outcome === 'accepted') {
-        setIsOpen(false);
+        onClose();
         return;
       }
       if (outcome === 'dismissed') {
@@ -66,19 +43,15 @@ export const PWAInstallEntryPopup: React.FC = () => {
     setShowManualGuide(true);
   };
 
-  if (isInstalled || !canShowInstallUI || !isOpen) {
-    return null;
-  }
-
   return (
-    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-3 sm:p-4 bg-slate-950/60 backdrop-blur-sm animate-in fade-in duration-200">
-      <div className="relative w-full max-w-md bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-3xl shadow-2xl overflow-hidden animate-in slide-in-from-bottom-4 sm:zoom-in-95 duration-300">
+    <div role="dialog" aria-modal="true" aria-label="Install UU Qn Bank App" className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-3 sm:p-4 bg-slate-950/60 backdrop-blur-sm animate-in fade-in duration-200">
+      <div className="relative w-full max-w-md max-h-[92dvh] overflow-y-auto bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-3xl shadow-2xl overflow-x-hidden animate-in slide-in-from-bottom-4 sm:zoom-in-95 duration-300">
         {/* Top Accent Banner */}
         <div className="bg-gradient-to-r from-indigo-600 via-indigo-500 to-violet-600 px-6 pt-6 pb-8 text-white relative overflow-hidden">
           <div className="absolute -right-8 -top-8 w-32 h-32 rounded-full bg-white/10 blur-xl pointer-events-none" />
           <button
             type="button"
-            onClick={handleDismiss}
+            onClick={onClose}
             className="absolute top-4 right-4 p-1.5 rounded-full bg-white/15 hover:bg-white/25 text-white transition-colors cursor-pointer"
             aria-label="Close install notification"
           >
@@ -136,7 +109,7 @@ export const PWAInstallEntryPopup: React.FC = () => {
               <div className="flex items-center gap-2.5">
                 <button
                   type="button"
-                  onClick={handleDismiss}
+                  onClick={onClose}
                   className="flex-1 py-3 px-4 rounded-xl border border-slate-200 dark:border-slate-800 text-xs font-bold text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer whitespace-nowrap"
                 >
                   Maybe Later
@@ -222,7 +195,7 @@ export const PWAInstallEntryPopup: React.FC = () => {
               <div className="flex flex-col gap-2">
                 <button
                   type="button"
-                  onClick={handleDismiss}
+                  onClick={onClose}
                   className="w-full py-3 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold transition-colors cursor-pointer"
                 >
                   Got It
@@ -243,7 +216,7 @@ export const PWAInstallEntryPopup: React.FC = () => {
       </div>
     </div>
   );
-};
+}
 
 export const PWAInstallButton: React.FC<{ compact?: boolean }> = ({ compact = false }) => {
   const { isInstallable, canShowInstallUI, isInstalled, install } = usePWAInstall();

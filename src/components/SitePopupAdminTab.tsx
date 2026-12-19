@@ -17,9 +17,9 @@ import {
   DEFAULT_SITE_POPUP_CONFIG,
   SITE_POPUP_PRESETS,
   loadSitePopupConfig,
-  saveSitePopupConfig,
-  resetSitePopupSeenToday
+  saveSitePopupConfig
 } from '../utils/sitePopup';
+import { resetAnnouncementTimer } from '../utils/popupTiming';
 import { uploadSingleImageToImgBB } from '../utils/imageUploader';
 import { recordAuditLog } from '../utils/auditLogger';
 import { formatImageUrl, handleImageError } from '../utils/imageUrl';
@@ -139,7 +139,7 @@ export default function SitePopupAdminTab({ currentUser, showNotif }: SitePopupA
       showNotif(
         'success',
         saved.enabled
-          ? 'Announcement published. Visitors can open it from the daily notice.'
+          ? 'Published. The announcement opens automatically once every 24 hours.'
           : 'Pop-up settings saved (currently turned OFF).'
       );
     } catch (err: any) {
@@ -155,8 +155,8 @@ export default function SitePopupAdminTab({ currentUser, showNotif }: SitePopupA
   };
 
   const handleResetDailyFlag = () => {
-    resetSitePopupSeenToday();
-    showNotif('success', 'Daily limit reset for this browser. Reload to test first-visit trigger.');
+    resetAnnouncementTimer();
+    showNotif('success', 'Announcement timer reset in this browser. Reload to test the popup.');
   };
 
   if (loading) {
@@ -176,13 +176,13 @@ export default function SitePopupAdminTab({ currentUser, showNotif }: SitePopupA
           <div className="space-y-2 max-w-2xl">
             <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-indigo-500/20 border border-indigo-400/30 text-indigo-300 text-xs font-semibold">
               <CalendarClock className="w-3.5 h-3.5 text-indigo-400" />
-              <span>Once-Per-Day Visitor Announcement</span>
+              <span>Once every 24 hours</span>
             </div>
             <h2 className="text-2xl sm:text-3xl font-extrabold font-display tracking-tight">
               Custom Daily Pop-Up Manager
             </h2>
             <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
-              Write a notice in Bangla or English. Visitors can select the headline below the navigation bar to read the full announcement.
+              Write a popup in Bangla or English to remind students to upload papers or share an exam notice.
             </p>
           </div>
 
@@ -237,7 +237,7 @@ export default function SitePopupAdminTab({ currentUser, showNotif }: SitePopupA
                 </span>
               </div>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Visitors see the headline once per calendar day and can open or dismiss it.
+                When enabled, this popup opens automatically at most once every 24 hours per browser.
               </p>
             </div>
 
@@ -496,7 +496,7 @@ export default function SitePopupAdminTab({ currentUser, showNotif }: SitePopupA
               className="text-xs font-semibold text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 flex items-center gap-1.5 transition-colors cursor-pointer"
             >
               <RotateCcw className="w-3.5 h-3.5" />
-              <span>Reset Daily Limit (Test in Browser)</span>
+              <span>Reset announcement timer in this browser</span>
             </button>
 
             <div className="flex items-center gap-2.5">
@@ -546,7 +546,7 @@ export default function SitePopupAdminTab({ currentUser, showNotif }: SitePopupA
           <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs text-slate-600 dark:text-slate-300 space-y-1">
             <p className="font-bold text-slate-900 dark:text-white">How Display Frequency Works</p>
             <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
-              Guests and students see the headline on their first visit each day. The full announcement opens when they select it.
+              The timer starts when the popup appears. Refreshing the page or passing midnight does not reset it. The app installation reminder has a separate 24-hour timer.
             </p>
             {config.updatedAt && (
               <p className="text-[11px] font-mono text-slate-400 pt-1">

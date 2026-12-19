@@ -1,3 +1,4 @@
+import type { UserProfile } from '../types';
 import { collection, doc, serverTimestamp, updateDoc, writeBatch, type Firestore, type Timestamp } from 'firebase/firestore';
 
 export const CHAT_LIMIT = 2000;
@@ -15,6 +16,26 @@ export type ChatThread = {
   latest: ChatMessage;
   seenId: string;
 };
+
+// Threads arrive newest first. A search can also start a chat with a new student.
+export function inboxRows(threads: ChatThread[], students: UserProfile[], search: string) {
+  const term = search.trim().replace(/^@/, '').trim().toLowerCase();
+  const matches = new Map(students
+    .filter(s => s.role !== 'super_admin' &&
+      (!term || s.username?.toLowerCase().includes(term) || s.email?.toLowerCase().includes(term)))
+    .map(s => [s.uid, s]));
+  const rows: { student: UserProfile; thread?: ChatThread }[] = [];
+  for (const thread of threads) {
+    const student = matches.get(thread.studentId);
+    if (!student || !thread.lastId || !thread.latest?.text) continue;
+    rows.push({ student, thread });
+    matches.delete(student.uid);
+  }
+  if (term) {
+    for (const student of matches.values()) rows.push({ student });
+  }
+  return rows;
+}
 
 export function isUnread(thread: ChatThread, admin: boolean) {
   return thread.latest.fromAdmin !== admin && thread.seenId !== thread.lastId;

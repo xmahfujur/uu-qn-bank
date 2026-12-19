@@ -3,9 +3,6 @@ import { auth, db } from '../firebase/config';
 import { SitePopupConfig } from '../types';
 
 export const SITE_POPUP_DOC_ID = 'sitePopup';
-const DAILY_SEEN_KEY = 'uu_qn_bank_site_popup_last_seen_date';
-
-let memorySeenDate: string | null = null;
 
 export const DEFAULT_SITE_POPUP_CONFIG: SitePopupConfig = {
   enabled: false,
@@ -102,47 +99,6 @@ function handleFirestoreError(error: unknown, operationType: OperationType, path
   };
   console.error('Firestore Error: ', JSON.stringify(errInfo));
   throw new Error(JSON.stringify(errInfo));
-}
-
-/**
- * Returns local calendar date in YYYY-MM-DD format so "once per day" aligns
- * with the visitor's local midnight.
- */
-export function getLocalDateKey(date: Date = new Date()): string {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, '0');
-  const day = String(date.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
-}
-
-export function hasSeenSitePopupToday(): boolean {
-  const today = getLocalDateKey();
-  if (memorySeenDate === today) return true;
-  if (typeof window === 'undefined') return false;
-  try {
-    return localStorage.getItem(DAILY_SEEN_KEY) === today;
-  } catch {
-    return false;
-  }
-}
-
-export function markSitePopupSeenToday(): void {
-  const today = getLocalDateKey();
-  memorySeenDate = today;
-  if (typeof window === 'undefined') return;
-  try {
-    localStorage.setItem(DAILY_SEEN_KEY, today);
-  } catch {
-    // Ignore storage restriction in strict private browsers
-  }
-}
-
-export function resetSitePopupSeenToday(): void {
-  memorySeenDate = null;
-  if (typeof window === 'undefined') return;
-  try {
-    localStorage.removeItem(DAILY_SEEN_KEY);
-  } catch {}
 }
 
 function normalizeSitePopupData(raw: unknown): SitePopupConfig {

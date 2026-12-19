@@ -40,7 +40,7 @@ import PaperSearch from './PaperSearch';
 import ThemeToggle from './ThemeToggle';
 import { InboxButton, InboxNotice } from './Inbox';
 import UserAvatar from './UserAvatar';
-import { PWAInstallEntryPopup, PWAInstallButton, OfflineIndicator } from './PWAInstallPrompt';
+import { PWAInstallButton, OfflineIndicator } from './PWAInstallPrompt';
 import { SiteAnnouncementPopup } from './SiteAnnouncementPopup';
 import { UserProfile } from '../types';
 
@@ -984,7 +984,7 @@ export default function Layout({
           </div>
         )}
         <SiteAnnouncementPopup
-          searching={!!searchQuery.trim()}
+          paused={mobileMenuOpen || showInAppModal || isLoggingIn || !!searchQuery.trim()}
           currentUser={currentUser}
           onOpenUpload={onOpenUpload}
           onTriggerAuth={handleLogin}
@@ -1323,8 +1323,6 @@ export default function Layout({
         </div>
       </nav>
 
-      {/* Install App & Offline Indicator */}
-      <PWAInstallEntryPopup />
       <OfflineIndicator />
 
     </div>
