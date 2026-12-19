@@ -9,7 +9,6 @@ export interface BeforeInstallPromptEvent extends Event {
 declare global {
   interface Window {
     __deferredPWAInstallPrompt?: BeforeInstallPromptEvent | null;
-    __sitePopupActive?: boolean;
   }
 }
 

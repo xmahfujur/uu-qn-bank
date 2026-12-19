@@ -37,8 +37,6 @@ import FacultyRanking from './components/FacultyRanking';
 import AcademicCalendar from './components/AcademicCalendar';
 import PublicProfile from './components/PublicProfile';
 
-import { Loader2 } from 'lucide-react';
-
 function paperFromLocation() {
   return window.location.pathname.match(/^\/papers\/([\w-]{1,128})\/?$/)?.[1] || null;
 }
@@ -54,6 +52,7 @@ export default function App() {
     'landing' | 'dashboard' | 'profile' | 'admin' | 'leaderboard' | 'faculty' | 'calendar'
   >('dashboard');
   const [selectedQuestionId, setSelectedQuestionId] = useState<string | null>(paperFromLocation);
+  const [searchQuery, setSearchQuery] = useState('');
   const [loadCatalog, setLoadCatalog] = useState(!selectedQuestionId);
   const [viewedUserProfile, setViewedUserProfile] = useState<{
     uid: string;
@@ -336,21 +335,35 @@ export default function App() {
       authError={authError}
       setAuthError={setAuthError}
       activeView={activeView}
+      searchQuery={activeView === 'dashboard' && !selectedQuestionId && !viewedUserProfile ? searchQuery : ''}
+      onSearch={query => {
+        if (activeView !== 'dashboard' || selectedQuestionId || viewedUserProfile) {
+          if (paperFromLocation()) window.history.pushState(null, '', '/');
+          setSelectedQuestionId(null);
+          setViewedUserProfile(null);
+          setActiveView('dashboard');
+        }
+        setSearchQuery(query);
+        if (query) window.scrollTo({ top: 0, behavior: 'instant' });
+      }}
       setActiveView={(view) => {
         if (paperFromLocation()) window.history.pushState(null, '', '/');
+        setSearchQuery('');
         setActiveView(view);
         setSelectedQuestionId(null);
         setViewedUserProfile(null);
       }}
       onOpenUpload={() => setUploadOpen(true)}
     >
-      {/* Absolute Loading HUD while Firebase restores the session */}
       {authLoading || (academicLoading && !selectedQuestionId) ? (
-        <div className="flex flex-col items-center justify-center min-h-[70vh] bg-slate-50 dark:bg-slate-950">
-          <Loader2 className="w-12 h-12 animate-spin text-indigo-600 dark:text-indigo-400" />
-          <p className="text-sm font-semibold text-slate-500 mt-3 font-display">
-            Authorizing secure university access...
-          </p>
+        <div role="status" aria-label="Loading papers" className="min-h-[75vh] max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6">
+          <div className="motion-safe:animate-pulse space-y-5" aria-hidden>
+            <div className="h-8 w-56 bg-slate-200 dark:bg-slate-800 rounded-lg" />
+            <div className="h-44 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800" />
+            <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
+              {[1, 2, 3].map(i => <div key={i} className="h-60 rounded-2xl bg-slate-200/60 dark:bg-slate-900" />)}
+            </div>
+          </div>
         </div>
       ) : (
         <div className="relative min-h-[70vh]">
@@ -387,6 +400,8 @@ export default function App() {
 
               {activeView === 'dashboard' && (
                 <Dashboard
+                  searchQuery={searchQuery}
+                  setSearchQuery={setSearchQuery}
                   currentUser={currentUser}
                   onNavigateToQuestion={(id) => handleNavigateToQuestion(id)}
                   onNavigateToUserProfile={(uid, username, photoURL) =>

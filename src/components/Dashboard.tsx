@@ -1,10 +1,9 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect } from 'react';
 import JSZip from 'jszip';
 import { motion, AnimatePresence } from 'motion/react';
 import { formatImageUrl, handleImageError } from '../utils/imageUrl';
 import { 
   Folder, 
-  Search, 
   Filter, 
   ArrowRight, 
   ArrowLeft,
@@ -55,12 +54,18 @@ import {
 } from 'firebase/firestore';
 import { db } from '../firebase/config';
 import { Department, Batch, Semester, QuestionPaper, ExamType, AcademicEvent, paperShift, ShiftFilter } from '../types';
-import { PaperShiftButtons, PaperShiftFilter } from './PaperShiftControls';
+import { PaperShiftButtons } from './PaperShiftControls';
 import { sortSemesterNamesDescending, sortSemestersDescending } from '../utils/semesterSort';
 import UserAvatar from './UserAvatar';
 import { AcademicCatalog } from './AcademicCatalog';
 
+const eventDate = (date: string) => new Date(date + 'T00:00:00+06:00').toLocaleDateString('en-GB', {
+  timeZone: 'Asia/Dhaka', day: 'numeric', month: 'short', year: 'numeric'
+});
+
 interface DashboardProps {
+  searchQuery: string;
+  setSearchQuery: (value: string) => void;
   currentUser: any;
   onNavigateToQuestion: (questionId: string) => void;
   onNavigateToUserProfile?: (uid: string, username?: string, photoURL?: string) => void;
@@ -71,7 +76,9 @@ interface DashboardProps {
   onNavigateToCalendar?: () => void;
 }
 
-export default function Dashboard({ 
+export default function Dashboard({
+  searchQuery,
+  setSearchQuery,
   currentUser, 
   onNavigateToQuestion,
   onNavigateToUserProfile,
@@ -93,8 +100,8 @@ export default function Dashboard({
   const [selectedBatchId, setSelectedBatchId] = useState<string>('all');
   const [selectedSemesterName, setSelectedSemesterName] = useState<string>('all');
   const [viewMode, setViewMode] = useState<'cards' | 'folders'>('cards');
-  // Keep Smart Filters & Explorer open by default on all screen sizes, including mobile devices
-  const [isFilterExpanded, setIsFilterExpanded] = useState<boolean>(true);
+  // Keep shifts in view and leave room for the first papers on phones.
+  const [isFilterExpanded, setIsFilterExpanded] = useState(() => window.matchMedia('(min-width: 640px)').matches);
   const [displayLimit, setDisplayLimit] = useState<number>(12);
   const [activeCategoryTab, setActiveCategoryTab] = useState<'all' | 'trending' | 'newest' | 'most_liked' | 'most_downloaded'>('all');
 
@@ -144,9 +151,7 @@ export default function Dashboard({
 
   const selectExamType = (type: ExamType | null) => {
     setCurrentExamType(type);
-    if (type) {
-      setFilterExamType(type);
-    }
+    setExamFilter(type || 'All');
     const deptId = currentDept?.id || selectedDeptId;
     const batchId = currentBatch?.id || selectedBatchId;
     const semId = currentSemester?.id || 'all';
@@ -186,7 +191,7 @@ export default function Dashboard({
         setCurrentSemester(sem);
         setSelectedSemesterName(sem ? sem.name : 'all');
         setCurrentExamType(examType || null);
-        if (examType) setFilterExamType(examType);
+        setExamFilter(examType || 'All');
       } else if (!state || state.type !== 'question_detail') {
         setCurrentDept(null);
         setSelectedDeptId('all');
@@ -205,51 +210,31 @@ export default function Dashboard({
   // Smart Filter Selection Handlers with cascading resets
   const handleSelectDeptFilter = (deptId: string) => {
     setSelectedDeptId(deptId);
-    if (deptId === 'all') {
-      setCurrentDept(null);
-      setCurrentBatch(null);
-      setCurrentSemester(null);
-      setCurrentExamType(null);
-    } else {
-      const dept = departments.find(d => d.id === deptId) || null;
-      setCurrentDept(dept);
-      // If currently selected batch doesn't belong to this new dept, reset batch
-      if (selectedBatchId !== 'all') {
-        const batchValid = batches.some(b => b.id === selectedBatchId && b.departmentId === deptId);
-        if (!batchValid) {
-          setSelectedBatchId('all');
-          setCurrentBatch(null);
-          setCurrentSemester(null);
-        }
-      }
-    }
+    setCurrentDept(departments.find(d => d.id === deptId) ?? null);
+    setSelectedBatchId('all');
+    setCurrentBatch(null);
+    setSelectedSemesterName('all');
+    setCurrentSemester(null);
+    setCurrentExamType(null);
   };
 
   const handleSelectBatchFilter = (batchId: string) => {
-    setSelectedBatchId(batchId);
-    if (batchId === 'all') {
-      setCurrentBatch(null);
-      setCurrentSemester(null);
-      setCurrentExamType(null);
-    } else {
-      const batchObj = batches.find(b => b.id === batchId);
-      if (batchObj) {
-        setCurrentBatch(batchObj);
-        if (selectedDeptId === 'all') {
-          setSelectedDeptId(batchObj.departmentId);
-          const dept = departments.find(d => d.id === batchObj.departmentId) || null;
-          setCurrentDept(dept);
-        }
-      }
+    const batch = batches.find(b => b.id === batchId);
+    if (batch && selectedDeptId === 'all') {
+      setSelectedDeptId(batch.departmentId);
+      setCurrentDept(departments.find(d => d.id === batch.departmentId) ?? null);
     }
+    setSelectedBatchId(batchId);
+    setCurrentBatch(batch ?? null);
+    setSelectedSemesterName('all');
+    setCurrentSemester(null);
+    setCurrentExamType(null);
   };
 
   const handleSelectSemesterFilter = (semName: string) => {
     setSelectedSemesterName(semName);
-    if (semName === 'all') {
-      setCurrentSemester(null);
-      setCurrentExamType(null);
-    }
+    setCurrentSemester(null);
+    setCurrentExamType(null);
   };
 
   const handleResetFilters = () => {
@@ -259,6 +244,7 @@ export default function Dashboard({
     setFilterExamType('All');
     setFilterShift('All');
     setSortBy('newest');
+    setActiveCategoryTab('all');
     setSearchQuery('');
     setCurrentDept(null);
     setCurrentBatch(null);
@@ -270,38 +256,21 @@ export default function Dashboard({
   const [rawQuestions, setAllQuestions] = useState<QuestionPaper[]>([]);
   const catalog = React.useContext(AcademicCatalog);
   const allQuestions = React.useMemo(() => rawQuestions.map(catalog.resolvePaper), [rawQuestions, catalog]);
-  const [loadingQuestions, setLoadingQuestions] = useState(false);
+  const [loadingQuestions, setLoadingQuestions] = useState(true);
   
   // Search & Filter state
-  const [searchQuery, setSearchQuery] = useState('');
-  const searchInputRef = useRef<HTMLInputElement>(null);
-  const [filterExamType, setFilterExamType] = useState<string>('All');
+  const [searchFiltersOpen, setSearchFiltersOpen] = useState(false);
+  const [filterExamType, setExamFilter] = useState<string>('All');
+  const setFilterExamType = (exam: string) => {
+    setExamFilter(exam);
+    if (currentExamType) setCurrentExamType(exam === 'Mid' || exam === 'Final' ? exam : null);
+  };
   const [filterShift, setFilterShift] = useState<ShiftFilter>('All');
   const [sortBy, setSortBy] = useState<string>('newest'); // newest, oldest, views, downloads, likes
 
   useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === '/' && !e.metaKey && !e.ctrlKey && !e.altKey) {
-        const tag = (document.activeElement?.tagName || '').toLowerCase();
-        const isEditable =
-          tag === 'input' ||
-          tag === 'textarea' ||
-          tag === 'select' ||
-          (document.activeElement as HTMLElement)?.isContentEditable;
-        if (!isEditable) {
-          e.preventDefault();
-          searchInputRef.current?.focus();
-        }
-      } else if (e.key === 'Escape' && document.activeElement === searchInputRef.current) {
-        if (searchQuery) {
-          setSearchQuery('');
-        } else {
-          searchInputRef.current?.blur();
-        }
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
+    if (!searchQuery.trim()) setSearchFiltersOpen(false);
+    else setActiveCategoryTab('all');
   }, [searchQuery]);
 
   // Dialog state for Report Action
@@ -323,7 +292,7 @@ export default function Dashboard({
   useEffect(() => {
     const timer = setInterval(() => {
       setNow(new Date());
-    }, 1000);
+    }, 30000);
     return () => clearInterval(timer);
   }, []);
 
@@ -336,18 +305,12 @@ export default function Dashboard({
           eventsList.push({ id: doc.id, ...doc.data() } as AcademicEvent);
         });
 
-        const todayIso = new Date().toISOString().split('T')[0];
+        const todayIso = new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Dhaka' });
         const upcoming = eventsList
           .filter(e => e.startDate >= todayIso || (e.endDate && e.endDate >= todayIso))
           .sort((a, b) => a.startDate.localeCompare(b.startDate))[0];
 
-        if (upcoming) {
-          setUpcomingEvent(upcoming);
-        } else if (eventsList.length > 0) {
-          setUpcomingEvent(eventsList[0]);
-        } else {
-          setUpcomingEvent(null);
-        }
+        setUpcomingEvent(upcoming ?? null);
       } catch (err) {
         console.error('Failed to fetch upcoming event for banner:', err);
         setUpcomingEvent(null);
@@ -356,32 +319,21 @@ export default function Dashboard({
     fetchUpcomingEvent();
   }, []);
 
-  function getEventCountdown(startDateStr?: string) {
-    if (!startDateStr) {
-      // Default placeholder offset (14 days)
-      const targetTime = now.getTime() + 14 * 24 * 60 * 60 * 1000;
-      const diff = targetTime - now.getTime();
-      return {
-        days: Math.floor(diff / (1000 * 60 * 60 * 24)),
-        hours: Math.floor((diff % (1000 * 60 * 60 * 24)) / (1000 * 60 * 60)),
-        minutes: Math.floor((diff % (1000 * 60 * 60)) / (1000 * 60)),
-        seconds: Math.floor((diff % (1000 * 60)) / 1000),
-        isPast: false
-      };
-    }
-    const target = new Date(startDateStr + 'T00:00:00');
+  const countdown = upcomingEvent && getEventCountdown(upcomingEvent.startDate);
+
+  function getEventCountdown(startDateStr: string) {
+    const target = new Date(startDateStr + 'T00:00:00+06:00');
     const diff = target.getTime() - now.getTime();
 
     if (diff <= 0) {
-      return { days: 0, hours: 0, minutes: 0, seconds: 0, isPast: true };
+      return { days: 0, hours: 0, minutes: 0, isPast: true };
     }
 
     const days = Math.floor(diff / (1000 * 60 * 60 * 24));
     const hours = Math.floor((diff % (1000 * 60 * 60 * 24)) / (1000 * 60 * 60));
     const minutes = Math.floor((diff % (1000 * 60 * 60)) / (1000 * 60));
-    const seconds = Math.floor((diff % (1000 * 60)) / 1000);
 
-    return { days, hours, minutes, seconds, isPast: false };
+    return { days, hours, minutes, isPast: false };
   }
 
   // Real-time map of users (uid -> { username, photoURL }) so that ANY username or avatar change
@@ -726,31 +678,15 @@ export default function Dashboard({
     }).length;
   };
 
-  // Check if any smart filter or search is active
-  const hasActiveFilters = 
-    selectedDeptId !== 'all' || 
-    selectedBatchId !== 'all' || 
-    selectedSemesterName !== 'all' || 
-    filterExamType !== 'All' ||
-    filterShift !== 'All' ||
-    searchQuery.trim() !== '' ||
-    currentDept !== null ||
-    currentBatch !== null ||
-    currentSemester !== null ||
-    currentExamType !== null;
-
-  // Active filters count
-  let activeFilterCount = 0;
-  if (selectedDeptId !== 'all') activeFilterCount++;
-  if (selectedBatchId !== 'all') activeFilterCount++;
-  if (selectedSemesterName !== 'all') activeFilterCount++;
-  if (filterExamType !== 'All') activeFilterCount++;
-  if (filterShift !== 'All') activeFilterCount++;
-  if (searchQuery.trim() !== '') activeFilterCount++;
-  if (currentDept !== null) activeFilterCount++;
-  if (currentBatch !== null) activeFilterCount++;
-  if (currentSemester !== null) activeFilterCount++;
-  if (currentExamType !== null) activeFilterCount++;
+  // The folder path and filter inputs can refer to the same selection.
+  const selectionCount = [
+    selectedDeptId !== 'all' || !!currentDept,
+    selectedBatchId !== 'all' || !!currentBatch,
+    selectedSemesterName !== 'all' || !!currentSemester,
+    filterExamType !== 'All' || !!currentExamType
+  ].filter(Boolean).length;
+  const activeFilterCount = selectionCount + Number(filterShift !== 'All') + Number(!!searchQuery.trim());
+  const hasActiveFilters = activeFilterCount > 0;
 
   // Curated Subsets for Homepage & Recommendations
   // Top 5 Trending Question Papers
@@ -1132,58 +1068,43 @@ export default function Dashboard({
 
   // ----------------- SECTIONS JSX VARIABLES / FUNCTIONS -----------------
   const renderSmartFilterPanel = () => {
-    // Automatically hide the Smart Filters & Explorer card while actively searching
-    if (searchQuery.trim() !== '') {
-      return null;
-    }
+    const expanded = searchQuery.trim() ? searchFiltersOpen : isFilterExpanded;
+    const toggleFilters = () => {
+      if (searchQuery.trim()) setSearchFiltersOpen(!expanded);
+      else setIsFilterExpanded(!expanded);
+    };
 
     return (
-      <div id="smart-filter-panel" className="bg-white dark:bg-slate-950 border border-slate-200/80 dark:border-slate-800 rounded-3xl shadow-sm mb-8 transition-all overflow-hidden">
-        {/* Header Bar with Toggle Button */}
-        <div className="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4 bg-slate-50/50 dark:bg-slate-900/40 border-b border-slate-100 dark:border-slate-800/80">
-          <div className="flex items-center justify-between sm:justify-start gap-3">
-            <div className="flex items-center gap-3">
-              <div className="p-2.5 bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 rounded-2xl border border-indigo-100 dark:border-indigo-900/40 shrink-0">
-                <SlidersHorizontal className="w-4 h-4 sm:w-5 sm:h-5" />
-              </div>
-              <div>
-                <div className="flex items-center gap-2 flex-wrap">
-                  <h3 className="text-sm sm:text-base font-bold font-display text-slate-900 dark:text-white">Smart Filters & Explorer</h3>
-                  <span className="px-2 py-0.5 bg-indigo-50 dark:bg-indigo-950/80 text-indigo-600 dark:text-indigo-300 text-[11px] font-bold rounded-full border border-indigo-200/60 dark:border-indigo-800/60">
-                    {filtered.length} {filtered.length === 1 ? 'Paper' : 'Papers'}
-                  </span>
-                  {activeFilterCount > 0 && (
-                    <span className="px-2 py-0.5 bg-amber-50 dark:bg-amber-950/80 text-amber-600 dark:text-amber-300 text-[11px] font-extrabold rounded-full border border-amber-200/60 dark:border-amber-800/60 flex items-center gap-1">
-                      <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse"></span>
-                      {activeFilterCount} Active
-                    </span>
-                  )}
-                </div>
-                <p className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400 hidden sm:block">Filter by department, batch, shift, semester and exam type</p>
-              </div>
-            </div>
-
-            {/* Mobile View Toggle button inside header */}
-            <button
-              type="button"
-              id="mobile-toggle-filter-btn"
-              onClick={() => setIsFilterExpanded(!isFilterExpanded)}
-              className="sm:hidden px-2.5 py-1.5 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 flex items-center gap-1.5 text-xs font-semibold shadow-xs cursor-pointer"
-              aria-expanded={isFilterExpanded}
-              aria-label={isFilterExpanded ? "Hide filter options" : "Show filter options"}
-            >
-              <ListFilter className="w-3.5 h-3.5 text-indigo-500" />
-              <span>{isFilterExpanded ? 'Hide Filters' : 'Show Filters'}</span>
-              {isFilterExpanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
-            </button>
+      <section id="smart-filter-panel" aria-label="Paper filters" className="bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-sm mb-5 overflow-hidden">
+        <div className="grid grid-cols-[1fr_auto] lg:grid-cols-[auto_1fr_auto] items-center gap-x-2 gap-y-3 lg:gap-6 px-3 sm:px-5 py-3 sm:py-4">
+          <div className="flex items-center gap-2 flex-wrap">
+            <h2>
+              <button type="button" aria-expanded={expanded} onClick={toggleFilters}
+                className="flex items-center gap-1.5 py-1 cursor-pointer text-sm sm:text-base font-bold font-display text-slate-900 dark:text-white">
+                <SlidersHorizontal className="size-4 text-indigo-600 dark:text-indigo-400" />
+                Filters
+              </button>
+            </h2>
+            {!loadingQuestions && (
+              <span role="status" className="px-2 py-1 text-[11px] font-semibold rounded-lg bg-indigo-50 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-200">
+                {filtered.length} {filtered.length === 1 ? 'paper' : 'papers'}
+              </span>
+            )}
+            {activeFilterCount > 0 && (
+              <span className="hidden sm:inline text-xs text-slate-500 dark:text-slate-400">{activeFilterCount} active</span>
+            )}
+          </div>
+          <div className="col-span-2 row-start-2 lg:row-start-1 lg:col-start-2 lg:col-span-1 flex items-center gap-3">
+            <span className="hidden sm:inline text-xs font-semibold text-slate-500 dark:text-slate-400">Shift</span>
+            <PaperShiftButtons id="smart-filter-shift" value={filterShift} onChange={setFilterShift} />
           </div>
 
-          <div className="flex items-center justify-between sm:justify-end gap-2 pt-2 sm:pt-0 border-t sm:border-t-0 border-slate-200/50 dark:border-slate-800/50">
+          <div className="flex items-center gap-1.5 sm:gap-2">
             {/* View Mode Toggle: Cards Grid vs Folder Tree */}
-            <div className="bg-white dark:bg-slate-900 p-1 rounded-xl flex items-center border border-slate-200/80 dark:border-slate-800 shadow-2xs">
+            <div hidden={!!searchQuery.trim()} className="bg-white dark:bg-slate-900 p-1 rounded-xl flex items-center border border-slate-200/80 dark:border-slate-800 shadow-2xs">
               <button
                 type="button"
-                id="toggle-view-cards"
+                id="toggle-view-cards" aria-label="Cards" aria-pressed={viewMode === 'cards'}
                 onClick={() => setViewMode('cards')}
                 className={`px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-all cursor-pointer ${
                   viewMode === 'cards'
@@ -1197,7 +1118,7 @@ export default function Dashboard({
               </button>
               <button
                 type="button"
-                id="toggle-view-folders"
+                id="toggle-view-folders" aria-label="Folders" aria-pressed={viewMode === 'folders'}
                 onClick={() => setViewMode('folders')}
                 className={`px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-all cursor-pointer ${
                   viewMode === 'folders'
@@ -1211,7 +1132,7 @@ export default function Dashboard({
               </button>
             </div>
 
-            {hasActiveFilters && (
+            {hasActiveFilters && !searchQuery.trim() && (
               <button
                 type="button"
                 id="smart-filter-reset-btn"
@@ -1224,23 +1145,17 @@ export default function Dashboard({
               </button>
             )}
 
-            {/* Desktop Show / Hide Filters Toggle Button */}
-            <button
-              type="button"
-              id="desktop-toggle-filter-btn"
-              onClick={() => setIsFilterExpanded(!isFilterExpanded)}
-              className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 bg-slate-100 hover:bg-slate-200/80 dark:bg-slate-800 dark:hover:bg-slate-700/80 text-slate-700 dark:text-slate-200 rounded-xl text-xs font-semibold transition-all border border-slate-200 dark:border-slate-700 cursor-pointer"
-              aria-expanded={isFilterExpanded}
-            >
-              <SlidersHorizontal className="w-3.5 h-3.5 text-indigo-500" />
-              <span>{isFilterExpanded ? 'Hide Filters' : 'Show Filters'}</span>
-              {isFilterExpanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+            <button type="button" id="toggle-filter-options" onClick={toggleFilters}
+              aria-expanded={expanded} aria-label={expanded ? 'Hide filter options' : 'Show filter options'}
+              className="flex items-center gap-1.5 py-2 px-2 sm:px-3 rounded-xl bg-slate-100 dark:bg-slate-900 text-xs font-semibold cursor-pointer hover:bg-slate-200 dark:hover:bg-slate-800">
+              <span className="hidden sm:inline">{expanded ? 'Hide filters' : 'Show filters'}</span>
+              {expanded ? <ChevronUp className="size-4" /> : <ChevronDown className="size-4" />}
             </button>
           </div>
         </div>
 
         {/* Active Filter Chips Bar (Always visible if filters applied) */}
-        {hasActiveFilters && (
+        {selectionCount > 0 && (
           <div className="px-4 sm:px-5 py-3 bg-indigo-50/30 dark:bg-indigo-950/20 border-b border-slate-100 dark:border-slate-800/80 flex flex-wrap items-center gap-2 text-xs">
             <span className="text-slate-500 dark:text-slate-400 font-semibold flex items-center gap-1">
               <ListFilter className="w-3.5 h-3.5 text-indigo-500" />
@@ -1262,7 +1177,7 @@ export default function Dashboard({
 
             {selectedBatchId !== 'all' && (
               <span className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-violet-50 dark:bg-violet-950/60 text-violet-700 dark:text-violet-300 rounded-lg font-semibold border border-violet-200/60 dark:border-violet-800/60 shadow-2xs">
-                <span>Batch: {batches.find(b => b.id === selectedBatchId)?.name || selectedBatchId}</span>
+                <span>{batches.find(b => b.id === selectedBatchId)?.name || selectedBatchId}</span>
                 <button 
                   onClick={() => handleSelectBatchFilter('all')}
                   className="p-0.5 hover:bg-violet-200/50 dark:hover:bg-violet-900 rounded-md cursor-pointer"
@@ -1306,18 +1221,6 @@ export default function Dashboard({
               </span>
             )}
 
-            {searchQuery.trim() !== '' && (
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-slate-100 dark:bg-slate-900 text-slate-800 dark:text-slate-200 rounded-lg font-semibold border border-slate-200 dark:border-slate-800 shadow-2xs">
-                <span>"{searchQuery}"</span>
-                <button 
-                  onClick={() => setSearchQuery('')}
-                  className="p-0.5 hover:bg-slate-200 dark:hover:bg-slate-800 rounded-md cursor-pointer"
-                  title="Clear search query"
-                >
-                  <X className="w-3 h-3" />
-                </button>
-              </span>
-            )}
 
             <button
               onClick={handleResetFilters}
@@ -1330,7 +1233,7 @@ export default function Dashboard({
 
         {/* Collapsible Filter Body */}
         <AnimatePresence initial={false}>
-          {isFilterExpanded && (
+          {expanded && (
             <motion.div
               initial={{ height: 0, opacity: 0 }}
               animate={{ height: 'auto', opacity: 1 }}
@@ -1338,11 +1241,11 @@ export default function Dashboard({
               transition={{ duration: 0.25, ease: "easeInOut" }}
               className="overflow-hidden"
             >
-              <div className="p-4 sm:p-5 space-y-4">
-                <div className="grid grid-cols-1 sm:grid-cols-3 lg:grid-cols-5 gap-3 sm:gap-4">
+              <div className="px-3 sm:px-5 py-4 border-t border-slate-100 dark:border-slate-800 space-y-3">
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 sm:gap-4">
                   
                   {/* 1. Department Selector */}
-                  <div className="space-y-1.5">
+                  <div className="col-span-2 sm:col-span-1 space-y-1.5">
                     <label htmlFor="smart-filter-dept" className="text-xs font-bold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
                       <Building2 className="w-3.5 h-3.5 text-indigo-500" />
                       <span>Department</span>
@@ -1425,7 +1328,7 @@ export default function Dashboard({
                   </div>
 
                   {/* Exam Type & Sorting Selector */}
-                  <div className="space-y-1.5 sm:col-span-2">
+                  <div className="space-y-1.5 col-span-2">
                     <label className="text-xs font-bold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
                       <Filter className="w-3.5 h-3.5 text-amber-500" />
                       <span>Exam & Sorting</span>
@@ -1460,7 +1363,7 @@ export default function Dashboard({
                 </div>
 
                 {/* Quick Presets Bar for rapid 1-click filtering */}
-                <div className="pt-2 flex flex-wrap items-center gap-2">
+                <div className="hidden sm:flex flex-wrap items-center gap-2 pt-1">
                   <span className="text-[11px] font-semibold text-slate-400 dark:text-slate-500">Quick Filters:</span>
                   <button
                     type="button"
@@ -1515,7 +1418,7 @@ export default function Dashboard({
             </motion.div>
           )}
         </AnimatePresence>
-      </div>
+      </section>
     );
   };
 
@@ -1738,7 +1641,7 @@ export default function Dashboard({
       );
     }
 
-    const isDefaultHomeView = !hasActiveFilters && !searchQuery && activeCategoryTab === 'all';
+    const isDefaultHomeView = !hasActiveFilters && !searchQuery.trim() && activeCategoryTab === 'all';
     const displayedQuestions = filtered.slice(0, displayLimit);
 
     return (
@@ -1793,8 +1696,8 @@ export default function Dashboard({
 
         {/* ===================== MAIN QUESTION PAPERS EXPLORER / CATALOG ===================== */}
         <div className="space-y-5 pt-2">
-          {/* Header & Controls Toolbar */}
-          <div className="p-4 sm:p-5 bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-3xl shadow-sm space-y-4">
+          {/* The filter panel already provides sorting and a result count during search. */}
+          <div hidden={!!searchQuery.trim()} className="p-4 sm:p-5 bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-3xl shadow-sm space-y-4">
             <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
               {/* Left Title & Count */}
               <div className="flex items-center gap-3">
@@ -1810,7 +1713,6 @@ export default function Dashboard({
                           : activeCategoryTab === 'newest' ? 'Recently Added Papers'
                           : activeCategoryTab === 'most_liked' ? 'Most Helpful Papers'
                           : activeCategoryTab === 'most_downloaded' ? 'Most Downloaded Papers'
-                          : searchQuery ? `Search Results for "${searchQuery}"`
                           : 'Filtered Question Papers')}
                     </span>
                     <span className="text-xs font-bold px-2.5 py-0.5 bg-slate-100 dark:bg-slate-900 text-slate-700 dark:text-slate-300 rounded-full border border-slate-200 dark:border-slate-800">
@@ -1818,7 +1720,7 @@ export default function Dashboard({
                     </span>
                   </h3>
                   <p className="text-xs text-slate-500">
-                    Showing limited curated view ({Math.min(displayLimit, filtered.length)} of {filtered.length})
+                    Showing {Math.min(displayLimit, filtered.length)} of {filtered.length} papers
                   </p>
                 </div>
               </div>
@@ -1854,8 +1756,6 @@ export default function Dashboard({
                     View All
                   </button>
                 </div>
-
-                <PaperShiftFilter id="filter-shift-select" value={filterShift} onChange={setFilterShift} />
 
                 {/* Exam type filter dropdown */}
                 {!currentExamType && (
@@ -1967,6 +1867,7 @@ export default function Dashboard({
             </div>
           </div>
 
+          {searchQuery.trim() && <h2 className="sr-only">Search results for {searchQuery}</h2>}
           {/* Question Cards Grid */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
             {displayedQuestions.map((q, index) => renderQuestionCard(q, index))}
@@ -2098,217 +1999,41 @@ export default function Dashboard({
   };
 
   return (
-    <div id="dashboard-root" className="w-full max-w-7xl mx-auto py-8 px-4 sm:px-6">
-      
-      {/* Aurora Search Header Banner */}
-      <div className="relative rounded-2xl sm:rounded-3xl p-[1.5px] sm:p-[2px] bg-gradient-to-r from-indigo-500 via-cyan-400 to-fuchsia-500 aurora-border-flow shadow-xl shadow-indigo-950/25 mb-5 sm:mb-6">
-        {/* Subtle outer aurora glow */}
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute -inset-0.5 rounded-2xl sm:rounded-3xl bg-gradient-to-r from-indigo-500/25 via-cyan-400/20 to-fuchsia-500/25 aurora-border-flow blur-lg opacity-60"
-        />
-
-        <div className="relative overflow-hidden bg-slate-900/95 dark:bg-slate-950/95 p-4 sm:p-6 lg:px-8 lg:py-7 rounded-[14.5px] sm:rounded-[22px]">
-          {/* Ambient internal aurora washes */}
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute -top-24 -right-20 w-72 h-72 rounded-full bg-cyan-500/15 blur-3xl"
-          />
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute -bottom-24 -left-16 w-72 h-72 rounded-full bg-fuchsia-500/15 blur-3xl"
-          />
-
-          <div className="relative z-10 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 lg:gap-8">
-            <div className="space-y-1.5 max-w-xl">
-              <h1 className="text-2xl sm:text-3xl font-extrabold font-display tracking-tight text-white leading-tight">
-                UU <span className="bg-gradient-to-r from-cyan-300 via-indigo-300 to-fuchsia-300 bg-clip-text text-transparent">Question Bank</span>
-              </h1>
-              <p className="text-sm sm:text-base font-semibold text-white">Uttara University midterm and final exam papers</p>
-              <p className="text-xs sm:text-sm text-slate-300">Managed by the Machine Learning Club, Uttara University (UUMLC)</p>
-            </div>
-
-            {/* Responsive Search Bar with Aurora Rim (PC & Mobile) */}
-            <div className="w-full lg:w-[440px] xl:w-[510px] shrink-0 space-y-2">
-              <div className="group p-[1.5px] rounded-xl sm:rounded-2xl bg-gradient-to-r from-indigo-400/70 via-cyan-400/70 to-fuchsia-400/70 aurora-border-flow shadow-lg shadow-slate-950/30 focus-within:from-indigo-400 focus-within:via-cyan-300 focus-within:to-fuchsia-400 focus-within:shadow-[0_0_24px_rgba(56,189,248,0.28)] transition-shadow duration-200">
-                <div className="flex items-center min-h-[46px] sm:min-h-[50px] px-3 sm:px-4 bg-white dark:bg-slate-900 rounded-[10.5px] sm:rounded-[14.5px]">
-                  <Search
-                    className="w-4 h-4 sm:w-5 sm:h-5 text-indigo-600 dark:text-cyan-400 shrink-0 transition-transform duration-150 group-focus-within:scale-110"
-                    aria-hidden="true"
-                  />
-                  <input
-                    ref={searchInputRef}
-                    id="global-search-input"
-                    type="text"
-                    inputMode="search"
-                    autoComplete="off"
-                    aria-label="Search question papers by course name, code, teacher, department, or batch"
-                    placeholder="Search course, code, teacher, dept, or batch..."
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    className="flex-1 min-w-0 bg-transparent px-2.5 sm:px-3 py-2.5 text-sm sm:text-[15px] font-medium text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none"
-                  />
-                  {searchQuery ? (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSearchQuery('');
-                        searchInputRef.current?.focus();
-                      }}
-                      className="min-w-[38px] min-h-[38px] sm:min-w-[40px] sm:min-h-[40px] -mr-1 flex items-center justify-center rounded-lg sm:rounded-xl text-slate-400 hover:text-slate-700 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer shrink-0"
-                      title="Clear search"
-                      aria-label="Clear search"
-                    >
-                      <X className="w-4 h-4" />
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => searchInputRef.current?.focus()}
-                      className="hidden md:inline-flex items-center justify-center min-w-[26px] h-6 px-1.5 text-[11px] font-mono font-medium text-slate-400 dark:text-slate-500 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-md hover:text-indigo-600 dark:hover:text-cyan-300 transition-colors cursor-pointer shrink-0"
-                      title="Press / to search"
-                      aria-label="Press / to focus search"
-                    >
-                      /
-                    </button>
-                  )}
-                </div>
-              </div>
-              <a className="inline-flex items-center gap-1.5 text-sm text-cyan-200 hover:text-white underline underline-offset-4" href="/papers">
-                <BookOpen size={15} /> Browse all papers by course
-              </a>
-            </div>
-          </div>
+    <div id="dashboard-root" className="w-full max-w-7xl mx-auto py-4 sm:py-6 px-3 sm:px-6 lg:px-8">
+      <header className={searchQuery.trim() ? 'sr-only' : 'flex flex-col lg:flex-row lg:items-center justify-between gap-3 sm:gap-5 mb-4 sm:mb-5'}>
+        <div>
+          <h1 className="text-2xl sm:text-3xl font-bold font-display tracking-tight text-slate-950 dark:text-white">
+            UU Question Bank
+          </h1>
+          <p className="mt-1 text-xs sm:text-sm text-slate-600 dark:text-slate-400">
+            Uttara University midterm and final exam papers
+          </p>
         </div>
-      </div>
-
-      <div className="relative flex justify-center mb-5 sm:mb-6">
-        <PaperShiftButtons id="smart-filter-shift" value={filterShift} onChange={setFilterShift} />
-      </div>
-
-      {/* Academic Exam Countdown Alert Banner */}
-      {(() => {
-        if (!upcomingEvent || searchQuery.trim()) return null;
-
-        const title = upcomingEvent.title;
-        const typeLabel = upcomingEvent.type;
-        const startDate = upcomingEvent.startDate;
-        const endDate = upcomingEvent.endDate;
-        const countdown = getEventCountdown(startDate);
-
-        return (
-          <>
-            {/* Mobile View: Single Line Sleek Banner (< sm) */}
-            <div className="sm:hidden overflow-hidden bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 border border-indigo-500/30 rounded-xl px-2.5 py-1.5 shadow-md mb-4 text-white flex items-center justify-between gap-2 text-[11px]">
-              <div className="flex items-center gap-1.5 min-w-0 truncate">
-                <span className="px-1.5 py-0.5 bg-amber-500/20 text-amber-300 text-[9px] font-black uppercase rounded shrink-0 flex items-center gap-1">
-                  <Sparkles className="w-2.5 h-2.5 text-amber-400 animate-pulse" />
-                  {typeLabel}
-                </span>
-                <span className="font-bold text-white truncate text-[11px]">
-                  {title}
-                </span>
-              </div>
-
-              <div className="flex items-center gap-1.5 shrink-0">
-                <span className="text-[10px] font-mono font-bold text-amber-300 bg-slate-950/80 px-1.5 py-0.5 rounded border border-indigo-500/30">
-                  {countdown.days}d {countdown.hours}h {countdown.minutes}m
-                </span>
-                {onNavigateToCalendar && (
-                  <button
-                    onClick={onNavigateToCalendar}
-                    className="p-1 bg-indigo-600 hover:bg-indigo-500 text-white rounded-md shrink-0"
-                    title="View Calendar"
-                  >
-                    <ArrowRight className="w-3 h-3" />
-                  </button>
-                )}
-              </div>
-            </div>
-
-            {/* Desktop / Tablet View (sm+) */}
-            <div className="hidden sm:block relative overflow-hidden bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 border border-indigo-500/30 rounded-2xl sm:rounded-3xl p-3.5 sm:p-4 md:p-5 shadow-xl mb-6 text-white">
-              <div className="absolute top-0 right-0 -mr-12 -mt-12 w-48 h-48 bg-indigo-500/10 rounded-full blur-2xl pointer-events-none"></div>
-
-              <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-3 sm:gap-4">
-                
-                {/* Left Column: Semester Exam Term Title & Badges */}
-                <div className="space-y-1.5 max-w-lg">
-                  <div className="flex items-center gap-1.5 flex-wrap">
-                    <span className="px-2 py-0.5 bg-amber-500/20 text-amber-300 border border-amber-400/30 text-[10px] font-black uppercase tracking-wider rounded-md flex items-center gap-1">
-                      <Sparkles className="w-3 h-3 text-amber-400 animate-pulse" />
-                      EXAM ALERT
-                    </span>
-                    <span className="px-2 py-0.5 bg-indigo-500/30 text-indigo-200 border border-indigo-400/30 text-[10px] font-bold rounded-md">
-                      {typeLabel} Exam
-                    </span>
-                  </div>
-
-                  <h2 className="text-base sm:text-lg md:text-xl font-extrabold font-display tracking-tight text-white leading-snug">
-                    {title}
-                  </h2>
-
-                  <p className="text-[11px] sm:text-xs text-indigo-200/90 font-medium flex items-center gap-1.5">
-                    <Calendar className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
-                    <span>
-                      Exam Date: <strong className="text-white font-bold">{startDate}</strong> {endDate ? `to ${endDate}` : ''}
-                    </span>
-                  </p>
-                </div>
-
-                {/* Right Column: Live Countdown Ticker & Action */}
-                <div className="flex items-center justify-between sm:justify-start gap-2 sm:gap-3 shrink-0 pt-2 md:pt-0 border-t md:border-t-0 border-indigo-800/50">
-                  
-                  {/* Live Digital Countdown Display */}
-                  <div className="flex items-center gap-1 sm:gap-1.5 bg-slate-950/80 p-1.5 sm:p-2 rounded-xl border border-indigo-500/30 shadow-inner">
-                    <div className="flex flex-col items-center justify-center w-9 sm:w-11 h-9 sm:h-11 bg-slate-900 rounded-lg border border-indigo-500/20">
-                      <span className="text-xs sm:text-sm font-black font-mono text-amber-400">
-                        {String(countdown.days).padStart(2, '0')}
-                      </span>
-                      <span className="text-[8px] font-bold text-indigo-300 uppercase">Days</span>
-                    </div>
-                    <span className="text-xs font-bold text-indigo-500">:</span>
-                    <div className="flex flex-col items-center justify-center w-9 sm:w-11 h-9 sm:h-11 bg-slate-900 rounded-lg border border-indigo-500/20">
-                      <span className="text-xs sm:text-sm font-black font-mono text-white">
-                        {String(countdown.hours).padStart(2, '0')}
-                      </span>
-                      <span className="text-[8px] font-bold text-indigo-300 uppercase">Hrs</span>
-                    </div>
-                    <span className="text-xs font-bold text-indigo-500">:</span>
-                    <div className="flex flex-col items-center justify-center w-9 sm:w-11 h-9 sm:h-11 bg-slate-900 rounded-lg border border-indigo-500/20">
-                      <span className="text-xs sm:text-sm font-black font-mono text-white">
-                        {String(countdown.minutes).padStart(2, '0')}
-                      </span>
-                      <span className="text-[8px] font-bold text-indigo-300 uppercase">Min</span>
-                    </div>
-                    <span className="text-xs font-bold text-indigo-500">:</span>
-                    <div className="flex flex-col items-center justify-center w-9 sm:w-11 h-9 sm:h-11 bg-indigo-600 rounded-lg border border-indigo-400/40 shadow">
-                      <span className="text-xs sm:text-sm font-black font-mono text-white animate-pulse">
-                        {String(countdown.seconds).padStart(2, '0')}
-                      </span>
-                      <span className="text-[8px] font-bold text-indigo-100 uppercase">Sec</span>
-                    </div>
-                  </div>
-
-                  {/* Calendar Link Button */}
-                  {onNavigateToCalendar && (
-                    <button
-                      onClick={onNavigateToCalendar}
-                      className="px-3 py-2 bg-gradient-to-r from-indigo-600 to-indigo-500 hover:from-indigo-500 hover:to-indigo-400 text-white font-bold rounded-xl shadow-md transition-all flex items-center justify-center gap-1.5 text-[11px] shrink-0"
-                    >
-                      <Clock className="w-3.5 h-3.5 text-amber-300" />
-                      <span className="hidden xs:inline">Calendar</span>
-                      <ArrowRight className="w-3 h-3" />
-                    </button>
-                  )}
-
-                </div>
-
-              </div>
-            </div>
-          </>
-        );
-      })()}
+        {upcomingEvent && !searchQuery.trim() && (
+          <button type="button" onClick={onNavigateToCalendar} title="View academic calendar"
+            className="flex items-center gap-3 sm:gap-4 rounded-2xl px-3 sm:px-4 py-3 text-left bg-linear-to-r from-indigo-950 to-indigo-800 text-white hover:to-indigo-700 cursor-pointer shadow-sm">
+            <Calendar aria-hidden className="hidden sm:block size-5 text-indigo-200 shrink-0" />
+            <span className="flex-1 min-w-0">
+              <span className="block font-semibold text-xs sm:text-sm">{upcomingEvent.title}</span>
+              <span className="block text-[11px] sm:text-xs text-indigo-200 mt-1">
+                {eventDate(upcomingEvent.startDate)}
+                {upcomingEvent.endDate && upcomingEvent.endDate !== upcomingEvent.startDate && ' \u2013 ' + eventDate(upcomingEvent.endDate)}
+              </span>
+            </span>
+            <span className="flex items-center shrink-0 gap-2 border-l border-white/20 pl-3 sm:pl-4">
+              <span className="text-xs font-semibold tabular-nums">
+                {countdown && !countdown.isPast ? (
+                  <>
+                    <span className="block text-[10px] font-medium text-indigo-200 mb-0.5">Starts in</span>
+                    {countdown.days}d {countdown.hours}h {countdown.minutes}m
+                  </>
+                ) : 'In progress'}
+              </span>
+              <ChevronRight className="size-4 text-indigo-200" />
+            </span>
+          </button>
+        )}
+      </header>
 
       {toast && (
         <div className={`fixed bottom-6 right-6 z-50 p-4 rounded-xl shadow-xl flex items-center gap-3 border ${
@@ -2326,7 +2051,7 @@ export default function Dashboard({
       )}
 
       {/* Top Prominent Back Button & Breadcrumb Navigation Bar (Only shown in folder structure mode or when navigating department/batch/semester hierarchy) */}
-      {(viewMode === 'folders' || currentDept !== null || currentBatch !== null || currentSemester !== null || currentExamType !== null) && (
+      {viewMode === 'folders' && !searchQuery.trim() && (
         <div className="mb-6 p-3 sm:p-4 bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-sm flex flex-wrap items-center justify-between gap-3">
           {/* Prominent Back Button (Desktop & Mobile) */}
           {(currentDept || currentBatch || currentSemester || currentExamType) ? (

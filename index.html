@@ -45,7 +45,20 @@
       }
     </script>
     <meta name="referrer" content="no-referrer" />
+    <style>
+      html.starting { background: #f8fafc; }
+      html.starting.dark { background: #020617; }
+      html.starting #root > main { display: none; }
+    </style>
     <script>
+      // Keep the static archive available without JS or if the application fails to load.
+      const rootClass = document.documentElement.classList;
+      rootClass.add('starting');
+      setTimeout(() => rootClass.remove('starting'), 8000);
+      try {
+        const theme = localStorage.getItem('theme');
+        rootClass.toggle('dark', theme === 'dark' || (!theme && matchMedia('(prefers-color-scheme: dark)').matches));
+      } catch {}
       window.__deferredPWAInstallPrompt = null;
       window.addEventListener('beforeinstallprompt', function(e) {
         e.preventDefault();

@@ -196,6 +196,7 @@ export const SitePopupCard: React.FC<SitePopupCardProps> = ({
 
 interface SiteAnnouncementPopupProps {
   currentUser: UserProfile | null;
+  searching: boolean;
   onOpenUpload: () => void;
   onTriggerAuth: () => void;
   onNavigate: (view: 'dashboard' | 'calendar') => void;
@@ -203,6 +204,7 @@ interface SiteAnnouncementPopupProps {
 
 export const SiteAnnouncementPopup: React.FC<SiteAnnouncementPopupProps> = ({
   currentUser,
+  searching,
   onOpenUpload,
   onTriggerAuth,
   onNavigate
@@ -211,14 +213,11 @@ export const SiteAnnouncementPopup: React.FC<SiteAnnouncementPopupProps> = ({
   const [liveConfig, setLiveConfig] = useState<SitePopupConfig>(DEFAULT_SITE_POPUP_CONFIG);
   const [previewConfig, setPreviewConfig] = useState<SitePopupConfig | null>(null);
   const [isOpen, setIsOpen] = useState(false);
+  const [showNotice, setShowNotice] = useState(false);
 
   const closePopup = useCallback(() => {
     setIsOpen(false);
     setPreviewConfig(null);
-    if (typeof window !== 'undefined') {
-      window.__sitePopupActive = false;
-      window.dispatchEvent(new CustomEvent('site-popup-closed'));
-    }
   }, []);
 
   // Subscribe to global admin popup config in Firestore
@@ -229,45 +228,18 @@ export const SiteAnnouncementPopup: React.FC<SiteAnnouncementPopupProps> = ({
     return () => unsub();
   }, []);
 
-  // Show automatically once per local calendar day on first visit when enabled
+  // Offer the daily announcement without interrupting the first search or upload.
   useEffect(() => {
-    if (previewConfig) return;
-    if (!liveConfig.enabled || !liveConfig.title?.trim()) return;
-    if (hasSeenSitePopupToday()) return;
-
-    if (typeof window !== 'undefined') {
-      window.__sitePopupActive = true;
-    }
-
-    const timer = setTimeout(() => {
-      if (hasSeenSitePopupToday()) {
-        if (typeof window !== 'undefined') {
-          window.__sitePopupActive = false;
-        }
-        return;
-      }
-      markSitePopupSeenToday();
-      if (typeof window !== 'undefined') {
-        window.__sitePopupActive = true;
-        window.dispatchEvent(new CustomEvent('site-popup-opened'));
-      }
-      setIsOpen(true);
-    }, 850);
-
-    return () => {
-      clearTimeout(timer);
-    };
-  }, [liveConfig.enabled, liveConfig.title, previewConfig]);
+    if (searching || previewConfig || !liveConfig.enabled || !liveConfig.title.trim() || hasSeenSitePopupToday()) return;
+    markSitePopupSeenToday();
+    setShowNotice(true);
+  }, [searching, previewConfig, liveConfig.enabled, liveConfig.title]);
 
   // Listen for Admin Panel preview triggers
   useEffect(() => {
     const handlePreview = (e: Event) => {
       const custom = e as CustomEvent<SitePopupConfig>;
       if (custom.detail) {
-        if (typeof window !== 'undefined') {
-          window.__sitePopupActive = true;
-          window.dispatchEvent(new CustomEvent('site-popup-opened'));
-        }
         setPreviewConfig(custom.detail);
         setIsOpen(true);
       }
@@ -326,8 +298,23 @@ export const SiteAnnouncementPopup: React.FC<SiteAnnouncementPopupProps> = ({
 
   return (
     <AnimatePresence>
+      {showNotice && liveConfig.enabled && !searching && !isOpen && (
+        <aside key="daily-notice" aria-label="Announcement" className="bg-indigo-50 dark:bg-indigo-950 text-indigo-800 dark:text-indigo-200">
+          <div className="mx-auto flex items-center gap-2 max-w-7xl px-3 sm:px-6 lg:px-8">
+            <button type="button" className="flex min-w-0 items-center gap-2 py-2 text-xs font-semibold cursor-pointer hover:underline"
+              onClick={() => { setShowNotice(false); setIsOpen(true); }}>
+              <Megaphone className="size-4 shrink-0" />
+              <span className="truncate">{liveConfig.title}</span>
+              <ArrowRight className="size-3.5 shrink-0" />
+            </button>
+            <button type="button" aria-label="Dismiss announcement" className="ml-auto p-2 cursor-pointer" onClick={() => setShowNotice(false)}>
+              <X className="size-4" />
+            </button>
+          </div>
+        </aside>
+      )}
       {isOpen && (
-        <motion.div
+        <motion.div key="announcement-dialog"
           initial={prefersReducedMotion ? false : { opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={prefersReducedMotion ? undefined : { opacity: 0 }}

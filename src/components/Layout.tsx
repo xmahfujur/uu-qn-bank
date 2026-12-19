@@ -10,6 +10,7 @@ import {
   Shield, 
   Trophy, 
   Home,
+  Library,
   Menu,
   X,
   GraduationCap,
@@ -35,6 +36,7 @@ import {
   signOutUser,
   AuthErrorInfo
 } from '../firebase/config';
+import PaperSearch from './PaperSearch';
 import ThemeToggle from './ThemeToggle';
 import { InboxButton, InboxNotice } from './Inbox';
 import UserAvatar from './UserAvatar';
@@ -44,6 +46,8 @@ import { UserProfile } from '../types';
 
 interface LayoutProps {
   children: React.ReactNode;
+  searchQuery: string;
+  onSearch: (query: string) => void;
   currentUser: UserProfile | null;
   authError: AuthErrorInfo | null;
   setAuthError: (err: AuthErrorInfo | null) => void;
@@ -54,6 +58,8 @@ interface LayoutProps {
 
 export default function Layout({
   children,
+  searchQuery,
+  onSearch,
   currentUser,
   authError,
   setAuthError,
@@ -211,7 +217,7 @@ export default function Layout({
         className={`sticky ${inAppBrowser ? 'top-10' : 'top-0'} z-40 bg-white/90 dark:bg-slate-950/90 backdrop-blur-md border-b border-slate-200/80 dark:border-slate-800/80 transition-colors duration-200`}
       >
         <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8">
-          <div className="flex items-center justify-between gap-3 xl:gap-6 h-14 lg:h-16">
+          <div className="flex flex-wrap items-center justify-between gap-x-1 sm:gap-x-4 xl:gap-x-7 gap-y-2 py-2 lg:pt-3 lg:pb-0">
             {/* Zone 1: Brand Lockup (strict single-line) */}
             <button
               type="button"
@@ -220,27 +226,37 @@ export default function Layout({
                 setShowUserDropdown(false);
                 setMobileMenuOpen(false);
               }}
-              className="flex items-center gap-2.5 cursor-pointer group shrink-0 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 rounded-xl py-1 pr-1"
+              className="flex items-center gap-1.5 sm:gap-2.5 cursor-pointer group shrink-0 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 rounded-xl py-1 pr-1"
             >
               <div className="w-9 h-9 bg-indigo-600 rounded-xl text-white flex items-center justify-center shadow-sm shadow-indigo-600/20 group-hover:scale-105 group-active:scale-95 transition-transform duration-150 shrink-0">
                 <BookOpen className="w-4.5 h-4.5" />
               </div>
-              <span className={`font-extrabold text-base sm:text-lg tracking-tight font-display text-slate-950 dark:text-white whitespace-nowrap ${currentUser ? 'max-[430px]:hidden' : ''}`}>
+              <span className={`font-extrabold text-base sm:text-lg tracking-tight font-display text-slate-950 dark:text-white whitespace-nowrap ${currentUser ? 'max-[366px]:hidden' : 'max-[340px]:text-[13px]'}`}>
                 UU Qn Bank
               </span>
             </button>
 
-            {/* Zone 2: Desktop Segmented Navigation Dock (lg+: >= 1024px) */}
-            <div className="hidden lg:flex items-center p-1 bg-slate-100/90 dark:bg-slate-900/90 border border-slate-200/80 dark:border-slate-800/80 rounded-2xl shadow-2xs shrink-0">
+            <PaperSearch value={searchQuery} onChange={onSearch} />
+
+            <div className="order-last basis-full hidden lg:flex items-center gap-1 pt-1 pb-2">
               {(
                 [
                   { id: 'dashboard', label: 'Home', shortLabel: 'Home', icon: Home },
+                  { id: 'course', label: 'Course', shortLabel: 'Course', icon: Library },
                   { id: 'leaderboard', label: 'Honor Roll', shortLabel: 'Rankings', icon: Trophy },
                   { id: 'faculty', label: 'Faculty Ranking', shortLabel: 'Faculty', icon: GraduationCap },
                   { id: 'calendar', label: 'Academic Calendar', shortLabel: 'Calendar', icon: Calendar }
                 ] as const
               ).map((item) => {
                 const Icon = item.icon;
+                if (item.id === 'course') {
+                  return (
+                    <a href="/papers" id="nav-course-btn" key={item.id}
+                      className="flex items-center gap-1.5 rounded-xl px-2.5 xl:px-3.5 py-2 text-xs xl:text-[13px] font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800">
+                      <Icon className="size-4 text-slate-400" /> Course
+                    </a>
+                  );
+                }
                 const isActive = activeView === item.id;
                 return (
                   <button
@@ -265,7 +281,7 @@ export default function Layout({
                             ? { duration: 0 }
                             : { type: 'spring', stiffness: 450, damping: 34 }
                         }
-                        className="absolute inset-0 bg-white dark:bg-slate-800 rounded-xl shadow-xs border border-slate-200/80 dark:border-slate-700/80"
+                        className="absolute inset-0 bg-indigo-50 dark:bg-indigo-950 rounded-xl"
                       />
                     )}
                     <Icon
@@ -460,7 +476,7 @@ export default function Layout({
 
             {/* Mobile & Tablet (< lg: < 1024px) Compact Right Header */}
             <div className="flex items-center lg:hidden gap-1.5 sm:gap-2 shrink-0">
-              <PWAInstallButton compact />
+              <div className="hidden md:block"><PWAInstallButton compact /></div>
               <ThemeToggle />
               {currentUser && <InboxButton />}
 
@@ -647,6 +663,7 @@ export default function Layout({
                 </button>
               </div>
 
+              <div className="md:hidden"><PWAInstallButton compact /></div>
               {/* Navigation Cards */}
               <div className="grid grid-cols-1 gap-2">
                 {(
@@ -966,6 +983,13 @@ export default function Layout({
             </div>
           </div>
         )}
+        <SiteAnnouncementPopup
+          searching={!!searchQuery.trim()}
+          currentUser={currentUser}
+          onOpenUpload={onOpenUpload}
+          onTriggerAuth={handleLogin}
+          onNavigate={(view) => setActiveView(view)}
+        />
         {children}
       </main>
 
@@ -1299,13 +1323,7 @@ export default function Layout({
         </div>
       </nav>
 
-      {/* Custom Daily Visitor Announcement Pop-Up, Install App Pop-Up & Offline Indicator */}
-      <SiteAnnouncementPopup
-        currentUser={currentUser}
-        onOpenUpload={onOpenUpload}
-        onTriggerAuth={handleLogin}
-        onNavigate={(view) => setActiveView(view)}
-      />
+      {/* Install App & Offline Indicator */}
       <PWAInstallEntryPopup />
       <OfflineIndicator />
 

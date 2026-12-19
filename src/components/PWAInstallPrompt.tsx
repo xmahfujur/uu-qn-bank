@@ -13,8 +13,6 @@ import {
 } from 'lucide-react';
 import { usePWAInstall, useOnlineStatus } from '../utils/usePWAInstall';
 
-const SESSION_DISMISS_KEY = 'uu_qn_bank_pwa_popup_dismissed';
-
 export const PWAInstallEntryPopup: React.FC = () => {
   const {
     isInstallable,
@@ -28,65 +26,6 @@ export const PWAInstallEntryPopup: React.FC = () => {
   const [isOpen, setIsOpen] = useState(false);
   const [showManualGuide, setShowManualGuide] = useState(false);
   const [installing, setInstalling] = useState(false);
-
-  useEffect(() => {
-    if (isInstalled || !canShowInstallUI) {
-      setIsOpen(false);
-      return;
-    }
-
-    let dismissed = false;
-    try {
-      dismissed = sessionStorage.getItem(SESSION_DISMISS_KEY) === 'true';
-    } catch {}
-
-    if (dismissed) return;
-
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    let cancelled = false;
-
-    const scheduleOpen = (delayMs: number) => {
-      if (timer) clearTimeout(timer);
-      timer = setTimeout(() => {
-        if (cancelled) return;
-        // Never overlap if the custom daily announcement popup is currently active
-        if (typeof window !== 'undefined' && window.__sitePopupActive) {
-          return;
-        }
-        setIsOpen(true);
-      }, delayMs);
-    };
-
-    const handleSitePopupOpened = () => {
-      if (timer) clearTimeout(timer);
-      setIsOpen(false);
-    };
-
-    const handleSitePopupClosed = () => {
-      if (!cancelled && canShowInstallUI && !isInstalled) {
-        let alreadyDismissed = false;
-        try {
-          alreadyDismissed = sessionStorage.getItem(SESSION_DISMISS_KEY) === 'true';
-        } catch {}
-        if (!alreadyDismissed) {
-          scheduleOpen(700);
-        }
-      }
-    };
-
-    window.addEventListener('site-popup-opened', handleSitePopupOpened);
-    window.addEventListener('site-popup-closed', handleSitePopupClosed);
-
-    // Wait slightly longer than the daily custom announcement popup (850ms) so priority order stays clean
-    scheduleOpen(2000);
-
-    return () => {
-      cancelled = true;
-      if (timer) clearTimeout(timer);
-      window.removeEventListener('site-popup-opened', handleSitePopupOpened);
-      window.removeEventListener('site-popup-closed', handleSitePopupClosed);
-    };
-  }, [isInstalled, canShowInstallUI]);
 
   // Allow navbar Install button to open this modal on demand when user hasn't installed the app
   useEffect(() => {
@@ -102,9 +41,6 @@ export const PWAInstallEntryPopup: React.FC = () => {
   const handleDismiss = () => {
     setIsOpen(false);
     setShowManualGuide(false);
-    try {
-      sessionStorage.setItem(SESSION_DISMISS_KEY, 'true');
-    } catch {}
   };
 
   const handleAlreadyInstalled = () => {

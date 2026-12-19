@@ -1532,7 +1532,7 @@ export default function AdminPanel({ currentUser, onNavigateToQuestion }: AdminP
         {/* ========================================================================= */}
         <aside
           id="admin-sidebar"
-          className={`hidden lg:block shrink-0 sticky top-20 max-h-[calc(100vh-6rem)] overflow-y-auto bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800/80 rounded-3xl shadow-xs transition-all duration-200 ${
+          className={`hidden lg:block shrink-0 sticky top-32 max-h-[calc(100vh-9rem)] overflow-y-auto bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800/80 rounded-3xl shadow-xs transition-all duration-200 ${
             sidebarCollapsed ? 'w-[76px]' : 'w-[264px]'
           }`}
         >
@@ -2396,7 +2396,10 @@ export default function AdminPanel({ currentUser, onNavigateToQuestion }: AdminP
               </div>
             </div>
 
-            <PaperShiftButtons id="admin-filter-shift" value={paperShiftFilter} onChange={setPaperShiftFilter} />
+            <div className="flex items-center gap-3">
+              <span className="hidden sm:inline text-xs font-semibold text-slate-500 dark:text-slate-400">Shift</span>
+              <PaperShiftButtons id="admin-filter-shift" value={paperShiftFilter} onChange={setPaperShiftFilter} />
+            </div>
 
             {/* Filter Ribbon: Status + Department + Exam Type */}
             <div className="flex flex-wrap items-center justify-between gap-3 pt-2">

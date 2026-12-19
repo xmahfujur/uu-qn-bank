@@ -139,7 +139,7 @@ export default function SitePopupAdminTab({ currentUser, showNotif }: SitePopupA
       showNotif(
         'success',
         saved.enabled
-          ? 'Daily visitor pop-up published! Everyone will see it once per day on first visit.'
+          ? 'Announcement published. Visitors can open it from the daily notice.'
           : 'Pop-up settings saved (currently turned OFF).'
       );
     } catch (err: any) {
@@ -182,7 +182,7 @@ export default function SitePopupAdminTab({ currentUser, showNotif }: SitePopupA
               Custom Daily Pop-Up Manager
             </h2>
             <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
-              Create an announcement or reminder pop-up (in Bangla or English) shown to every visitor on their first visit once per day — ideal for exam reminders and encouraging question paper uploads.
+              Write a notice in Bangla or English. Visitors can select the headline below the navigation bar to read the full announcement.
             </p>
           </div>
 
@@ -237,7 +237,7 @@ export default function SitePopupAdminTab({ currentUser, showNotif }: SitePopupA
                 </span>
               </div>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                When active, all visitors see this pop-up once per calendar day on their first visit.
+                Visitors see the headline once per calendar day and can open or dismiss it.
               </p>
             </div>
 
@@ -546,7 +546,7 @@ export default function SitePopupAdminTab({ currentUser, showNotif }: SitePopupA
           <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs text-slate-600 dark:text-slate-300 space-y-1">
             <p className="font-bold text-slate-900 dark:text-white">How Display Frequency Works</p>
             <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
-              Every visitor (guest or logged-in student) sees this pop-up once per calendar day on their first visit when enabled. Subsequent refreshes on the same day keep it hidden until tomorrow.
+              Guests and students see the headline on their first visit each day. The full announcement opens when they select it.
             </p>
             {config.updatedAt && (
               <p className="text-[11px] font-mono text-slate-400 pt-1">
